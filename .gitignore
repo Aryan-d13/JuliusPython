@@ -58,6 +58,9 @@ logs/
 *.ass
 *.webp
 *.jsonl
+*.db
+*.sqlite
+*.sqlite3
 
 # Testing & Coverage
 .pytest_cache/

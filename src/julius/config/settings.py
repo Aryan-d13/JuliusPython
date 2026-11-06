@@ -34,6 +34,30 @@ class Settings(BaseSettings):
     # API Server Configuration
     api_host: str = Field(default="0.0.0.0", description="FastAPI host bind address")
     api_port: int = Field(default=8000, description="FastAPI listen port")
+    api_key_enabled: bool = Field(
+        default=False, description="Enforce API key authentication on protected endpoints"
+    )
+    api_key: str | None = Field(
+        default=None, description="Primary API key (will be matched via constant-time comparison)"
+    )
+    api_keys_hashed: list[str] = Field(
+        default_factory=list, description="List of SHA-256 hashes of valid API keys"
+    )
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["*"], description="CORS allowed origin patterns"
+    )
+    rate_limit_requests_per_minute: int = Field(
+        default=120, ge=1, description="Global rate limit (requests per minute per client)"
+    )
+    max_upload_size_bytes: int = Field(
+        default=500 * 1024 * 1024,
+        ge=1024 * 1024,
+        description="Maximum accepted multipart upload size in bytes (default 500MB)",
+    )
+    allowed_upload_extensions: list[str] = Field(
+        default_factory=lambda: [".mp4", ".mov", ".mkv", ".webm"],
+        description="Whitelisted file extensions for direct video upload",
+    )
 
     # Metadata & Queue Services
     database_url: str = Field(
@@ -113,6 +137,7 @@ class Settings(BaseSettings):
     def ensure_directories_exist(self) -> "Settings":
         """Ensures that configured filesystem directories exist."""
         self.temp_dir.mkdir(parents=True, exist_ok=True)
+        (self.temp_dir / "uploads").mkdir(parents=True, exist_ok=True)
         if self.storage_backend == "local":
             self.storage_local_dir.mkdir(parents=True, exist_ok=True)
         return self

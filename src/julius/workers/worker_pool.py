@@ -10,6 +10,7 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
+from julius.api.services.event_service import EventService
 from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUseCase
 from julius.application.use_cases.ingest_and_prepare_audio import IngestAndPrepareAudioUseCase
 from julius.application.use_cases.render_clip import RenderClipUseCase
@@ -38,6 +39,7 @@ class WorkerPool:
         analyze_use_case: AnalyzeTranscriptUseCase | None = None,
         render_use_case: RenderClipUseCase | None = None,
         settings: Settings | None = None,
+        event_service: EventService | None = None,
     ) -> None:
         self.queue = queue
         self.repository = repository
@@ -46,6 +48,7 @@ class WorkerPool:
         self.min_idle_recovery_seconds = min_idle_recovery_seconds
         self.gpu_semaphore = asyncio.Semaphore(self.gpu_concurrency)
         self.settings = settings or get_settings()
+        self.event_service = event_service
 
         self.ingest_use_case = ingest_use_case
         self.transcribe_use_case = transcribe_use_case
@@ -70,6 +73,7 @@ class WorkerPool:
             gpu_semaphore=self.gpu_semaphore,
             settings=self.settings,
             min_idle_recovery_seconds=self.min_idle_recovery_seconds,
+            event_service=self.event_service,
         )
 
     async def _worker_loop(self, worker_index: int) -> None:

@@ -79,6 +79,15 @@ class SqliteJobRepository(IJobRepository):
     ) -> None:
         if engine is not None:
             self._engine = engine
+        elif ":memory:" in db_url:
+            from sqlalchemy.pool import StaticPool
+
+            self._engine = create_async_engine(
+                db_url,
+                echo=False,
+                poolclass=StaticPool,
+                connect_args={"check_same_thread": False},
+            )
         else:
             self._engine = create_async_engine(db_url, echo=False)
 

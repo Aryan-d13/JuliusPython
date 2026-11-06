@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from julius.api.services.event_service import EventService
 from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUseCase
 from julius.application.use_cases.ingest_and_prepare_audio import IngestAndPrepareAudioUseCase
 from julius.application.use_cases.render_clip import RenderClipUseCase
@@ -42,6 +43,7 @@ class JobWorker:
         settings: Settings | None = None,
         cleanup_scratch: bool = False,
         min_idle_recovery_seconds: int = 120,
+        event_service: EventService | None = None,
     ) -> None:
         self.worker_id = worker_id
         self.queue = queue
@@ -54,6 +56,27 @@ class JobWorker:
         self.settings = settings or get_settings()
         self.cleanup_scratch = cleanup_scratch
         self.min_idle_recovery_seconds = min_idle_recovery_seconds
+        self.event_service = event_service
+
+    async def _emit_event(
+        self,
+        job: JobEntity,
+        event_type: str = "STATUS_CHANGE",
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        """Publishes progress and lifecycle events to Redis for SSE streaming."""
+        if self.event_service is not None:
+            try:
+                await self.event_service.publish_event(
+                    job_id=job.id,
+                    event_type=event_type,
+                    status=job.status.value,
+                    current_stage=job.current_stage,
+                    stage_progress=job.stage_progress,
+                    data=data,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.debug("event_emit_error", error=str(e))
 
     async def _check_cancellation(self, job: JobEntity) -> None:
         """Polls repository to verify whether operator requested job cancellation."""
@@ -124,6 +147,7 @@ class JobWorker:
             if current and not current.status.is_terminal:
                 current.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
                 await self.repository.update(current)
+                await self._emit_event(current, "CANCELLED")
             await self.queue.ack_job(msg_id)
 
         except Exception as exc:
@@ -140,6 +164,7 @@ class JobWorker:
                     },
                 )
                 await self.repository.update(current)
+                await self._emit_event(current, "FAILED", {"error": str(exc)})
 
             # Route to retry or dead-letter queue via nack
             await self.queue.nack_job(
@@ -180,6 +205,7 @@ class JobWorker:
             stage="Downloading source media",
         )
         await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         if self.ingest_use_case is None:
@@ -199,6 +225,7 @@ class JobWorker:
             stage="Normalizing audio stream (EBU R128)",
         )
         await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         # -------------------------------------------------------------
@@ -210,6 +237,7 @@ class JobWorker:
             stage="Transcribing speech with Whisper",
         )
         await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         if self.transcribe_use_case is None:
@@ -241,6 +269,7 @@ class JobWorker:
             stage="Selecting viral clips with LLM",
         )
         await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         if self.analyze_use_case is None:
@@ -264,6 +293,7 @@ class JobWorker:
             stage="Rendering vertical video clips",
         )
         await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         rendered_outputs: list[dict[str, Any]] = []
@@ -298,3 +328,4 @@ class JobWorker:
             stage="All clips rendered successfully",
         )
         await self.repository.update(job)
+        await self._emit_event(job, "COMPLETED", {"clips_count": len(job.clips)})

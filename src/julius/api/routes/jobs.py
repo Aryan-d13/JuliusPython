@@ -1,0 +1,411 @@
+"""Job management REST routes."""
+
+from pathlib import Path
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse
+
+from julius.api.dependencies import get_queue, get_repository, verify_api_key
+from julius.api.routes.events import get_event_service
+from julius.api.schemas.jobs import (
+    JobListResponse,
+    JobResponse,
+    JobResultsResponse,
+    JobSubmitUrlRequest,
+)
+from julius.api.services.event_service import EventService
+from julius.api.services.upload_service import VideoUploadService
+from julius.domain.interfaces.queue import ITaskQueue
+from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.models.job import JobEntity, JobStatus
+
+router = APIRouter(prefix="/jobs", tags=["Jobs"])
+
+
+def get_upload_service(request: Request) -> VideoUploadService:
+    settings = getattr(request.app.state, "settings", None)
+    return VideoUploadService(settings=settings)
+
+
+@router.post(
+    "",
+    response_model=JobResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a video job via URL or multipart upload",
+)
+async def submit_job(
+    request: Request,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    queue: Annotated[ITaskQueue, Depends(get_queue)],
+    upload_service: Annotated[VideoUploadService, Depends(get_upload_service)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+    event_service: Annotated[EventService, Depends(get_event_service)],
+) -> JobResponse:
+    """Submits a new video processing job from a remote URL or direct file upload."""
+    content_type = request.headers.get("content-type", "").lower()
+
+    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+        form = await request.form()
+        uploaded_file = form.get("file")
+        source_url = form.get("source_url")
+        custom_id = form.get("custom_job_id") or form.get("job_id")
+        priority = int(form.get("priority", 0))
+
+        if hasattr(uploaded_file, "filename") and uploaded_file.filename:
+            job_id, local_path = await upload_service.save_upload_stream(
+                upload_file=uploaded_file,
+                custom_job_id=str(custom_id) if custom_id else None,
+            )
+            job = JobEntity(
+                id=job_id,
+                local_source_path=str(local_path),
+                status=JobStatus.QUEUED,
+                current_stage="QUEUED",
+            )
+        elif source_url:
+            job_id = str(custom_id) if custom_id else f"job-{uuid4().hex[:12]}"
+            job = JobEntity(
+                id=job_id,
+                source_url=str(source_url),
+                status=JobStatus.QUEUED,
+                current_stage="QUEUED",
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "Provide either 'file' upload or 'source_url' parameter.",
+                    }
+                },
+            )
+    else:
+        # JSON Payload
+        try:
+            body = await request.json()
+            payload = JobSubmitUrlRequest.model_validate(body)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": {"code": "INVALID_JSON", "message": str(exc)}},
+            ) from exc
+
+        job_id = payload.custom_job_id or f"job-{uuid4().hex[:12]}"
+        priority = payload.priority
+        job = JobEntity(
+            id=job_id,
+            source_url=payload.source_url,
+            status=JobStatus.QUEUED,
+            current_stage="QUEUED",
+        )
+
+    # Persist and enqueue
+    created_job = await repo.create(job)
+    await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    await event_service.publish_event(
+        job_id=created_job.id,
+        event_type="ENQUEUED",
+        status=created_job.status.value,
+        current_stage="QUEUED",
+        stage_progress=0.0,
+    )
+
+    return JobResponse.from_entity(created_job)
+
+
+@router.post(
+    "/upload",
+    response_model=JobResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Direct multipart video upload",
+)
+async def upload_job(
+    file: Annotated[UploadFile, File(description="Source video file (.mp4, .mov, .mkv, .webm)")],
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    queue: Annotated[ITaskQueue, Depends(get_queue)],
+    upload_service: Annotated[VideoUploadService, Depends(get_upload_service)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+    event_service: Annotated[EventService, Depends(get_event_service)],
+    custom_job_id: Annotated[str | None, Form()] = None,
+    priority: Annotated[int, Form()] = 0,
+) -> JobResponse:
+    """Streams a video file upload to disk, records a new job entity, and dispatches to queue."""
+    job_id, local_path = await upload_service.save_upload_stream(
+        upload_file=file,
+        custom_job_id=custom_job_id,
+    )
+    job = JobEntity(
+        id=job_id,
+        local_source_path=str(local_path),
+        status=JobStatus.QUEUED,
+        current_stage="QUEUED",
+    )
+    created_job = await repo.create(job)
+    await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    await event_service.publish_event(
+        job_id=created_job.id,
+        event_type="ENQUEUED",
+        status=created_job.status.value,
+        current_stage="QUEUED",
+        stage_progress=0.0,
+    )
+    return JobResponse.from_entity(created_job)
+
+
+@router.get(
+    "",
+    response_model=JobListResponse,
+    summary="List and filter jobs with pagination",
+)
+async def list_jobs(
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+    status_filter: Annotated[
+        str | None, Query(alias="status", description="Filter by status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=200, description="Page limit")] = 50,
+    offset: Annotated[int, Query(ge=0, description="Page offset")] = 0,
+) -> JobListResponse:
+    """Retrieves paginated video processing jobs with optional status filter."""
+    parsed_status: JobStatus | None = None
+    if status_filter:
+        try:
+            parsed_status = JobStatus(status_filter.upper())
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": {
+                        "code": "INVALID_STATUS",
+                        "message": f"Invalid status: '{status_filter}'. Allowed: {[s.value for s in JobStatus]}",
+                    }
+                },
+            )
+
+    jobs = await repo.list_jobs(status=parsed_status, limit=limit, offset=offset)
+    total_count = await repo.count_jobs(status=parsed_status)
+
+    return JobListResponse(
+        items=[JobResponse.from_entity(j) for j in jobs],
+        total=total_count,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{job_id}",
+    response_model=JobResponse,
+    summary="Get job status and progress telemetry",
+)
+async def get_job(
+    job_id: str,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+) -> JobResponse:
+    """Retrieves metadata, stage progress, and error details for a specific job."""
+    job = await repo.get_by_id(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
+        )
+    return JobResponse.from_entity(job)
+
+
+@router.post(
+    "/{job_id}/cancel",
+    response_model=JobResponse,
+    summary="Request job cancellation",
+)
+async def cancel_job(
+    job_id: str,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+    event_service: Annotated[EventService, Depends(get_event_service)],
+) -> JobResponse:
+    """Signals cancellation to active or queued pipeline job."""
+    job = await repo.get_by_id(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
+        )
+
+    if job.status.is_terminal:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": {
+                    "code": "TERMINAL_STATE",
+                    "message": f"Cannot cancel job in terminal status {job.status.value}.",
+                }
+            },
+        )
+
+    job.request_cancellation()
+    updated = await repo.update(job)
+    await event_service.publish_event(
+        job_id=updated.id,
+        event_type="CANCELLED",
+        status=updated.status.value,
+        current_stage="Cancelled by operator",
+    )
+    return JobResponse.from_entity(updated)
+
+
+@router.post(
+    "/{job_id}/retry",
+    response_model=JobResponse,
+    summary="Retry a failed job",
+)
+async def retry_job(
+    job_id: str,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    queue: Annotated[ITaskQueue, Depends(get_queue)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+    event_service: Annotated[EventService, Depends(get_event_service)],
+) -> JobResponse:
+    """Resets a failed job to QUEUED state and re-enqueues into the background processing stream."""
+    job = await repo.get_by_id(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
+        )
+
+    try:
+        job.reset_for_retry()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": {"code": "INVALID_RETRY", "message": str(exc)}},
+        ) from exc
+
+    updated = await repo.update(job)
+    await queue.enqueue_job(job_id=updated.id, priority=0, retry_count=updated.retry_count)
+    await event_service.publish_event(
+        job_id=updated.id,
+        event_type="REQUEUED",
+        status=updated.status.value,
+        current_stage="QUEUED_FOR_RETRY",
+    )
+    return JobResponse.from_entity(updated)
+
+
+@router.get(
+    "/{job_id}/results",
+    response_model=JobResultsResponse,
+    summary="Retrieve extracted clip proposals and rendered artifacts",
+)
+async def get_job_results(
+    job_id: str,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+) -> JobResultsResponse:
+    """Retrieves candidates, virality rankings, and output MP4 files for a completed job."""
+    job = await repo.get_by_id(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
+        )
+
+    return JobResultsResponse(
+        job_id=job.id,
+        status=job.status.value,
+        candidates=job.clip_candidates,
+        rendered_clips=job.rendered_clips,
+        clips=job.clips,
+    )
+
+
+@router.get(
+    "/{job_id}/clips/{clip_id}/video",
+    summary="Stream rendered 9:16 vertical MP4 video",
+)
+async def stream_clip_video(
+    job_id: str,
+    clip_id: str,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+) -> FileResponse:
+    """Streams the rendered MP4 video file for browser playback or download."""
+    job = await repo.get_by_id(job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+    target_video: str | None = None
+    for clip in job.rendered_clips:
+        if clip.get("clip_id") == clip_id:
+            target_video = clip.get("video_path")
+            break
+
+    if not target_video or not Path(target_video).exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": {
+                    "code": "CLIP_NOT_FOUND",
+                    "message": f"Video for clip {clip_id} not found.",
+                }
+            },
+        )
+
+    return FileResponse(
+        path=target_video,
+        media_type="video/mp4",
+        filename=f"{clip_id}.mp4",
+    )
+
+
+@router.get(
+    "/{job_id}/clips/{clip_id}/thumbnail",
+    summary="Retrieve WebP thumbnail image",
+)
+async def stream_clip_thumbnail(
+    job_id: str,
+    clip_id: str,
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+) -> FileResponse:
+    """Retrieves the WebP thumbnail cover image for a rendered clip."""
+    job = await repo.get_by_id(job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+    target_thumb: str | None = None
+    for clip in job.rendered_clips:
+        if clip.get("clip_id") == clip_id:
+            target_thumb = clip.get("thumbnail_path")
+            break
+
+    if not target_thumb or not Path(target_thumb).exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": {
+                    "code": "THUMBNAIL_NOT_FOUND",
+                    "message": f"Thumbnail for clip {clip_id} not found.",
+                }
+            },
+        )
+
+    return FileResponse(
+        path=target_thumb,
+        media_type="image/webp",
+        filename=f"{clip_id}.webp",
+    )
