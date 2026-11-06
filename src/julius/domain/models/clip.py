@@ -24,6 +24,18 @@ class ClipCandidate(BaseModel):
     rationale: str = Field(
         ..., description="Editorial rationale explaining why this segment was selected"
     )
+    summary: str = Field(default="", description="Concise synopsis of the clip content")
+    category: str = Field(
+        default="general",
+        description="Content category (e.g. story, opinion, education, humor, revelation)",
+    )
+    language: str = Field(default="en", description="Primary spoken language of the clip")
+    completeness_score: int = Field(
+        default=8,
+        ge=1,
+        le=10,
+        description="Standalone narrative completeness score (1 to 10)",
+    )
     tags: list[str] = Field(
         default_factory=list, description="Recommended platform hashtags (e.g. #tech)"
     )

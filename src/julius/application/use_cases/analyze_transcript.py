@@ -1,0 +1,143 @@
+"""Use Case: Analyze Transcript for Viral Short-Form Clips.
+
+Coordinates semantic analysis across LLM providers, performs structured extraction,
+applies timestamp boundary alignment, and produces ranked ClipCandidate domain models.
+"""
+
+import json
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+from julius.config.settings import get_settings
+from julius.core.logging import get_logger
+from julius.domain.interfaces.analyzer import ISemanticAnalyzer
+from julius.domain.models.clip import ClipCandidate
+from julius.domain.models.transcript import TranscriptEntity
+from julius.infrastructure.llm.gemini_adapter import GeminiSemanticAdapter
+from julius.infrastructure.llm.openai_adapter import OpenAISemanticAdapter
+
+logger = get_logger("julius.use_case.analyze")
+
+
+class AnalysisResult(BaseModel):
+    """Aggregate result from semantic content intelligence analysis."""
+
+    job_id: str = Field(..., description="Unique job execution identifier")
+    candidates: list[ClipCandidate] = Field(
+        default_factory=list, description="Ranked list of short-form video clip candidates"
+    )
+    total_candidates: int = Field(..., ge=0, description="Number of candidates extracted")
+    provider_used: str = Field(..., description="LLM provider utilized (e.g. gemini, openai)")
+    model_used: str = Field(..., description="LLM model identifier")
+    execution_time_seconds: float = Field(
+        ..., ge=0.0, description="Total analysis latency in seconds"
+    )
+
+
+class AnalyzeTranscriptUseCase:
+    """Coordinates transcript loading, LLM provider selection, and clip discovery."""
+
+    def __init__(
+        self,
+        analyzer: ISemanticAnalyzer | None = None,
+        provider: str | None = None,
+    ):
+        settings = get_settings()
+        self.target_provider = provider or settings.llm_provider
+
+        if analyzer is not None:
+            self.analyzer = analyzer
+        elif self.target_provider.lower() == "openai":
+            self.analyzer = OpenAISemanticAdapter(
+                api_key=settings.openai_api_key,
+                model_name=settings.openai_model,
+            )
+        else:
+            self.analyzer = GeminiSemanticAdapter(
+                api_key=settings.gemini_api_key,
+                model_name=settings.gemini_model,
+            )
+
+    async def execute(
+        self,
+        transcript_source: TranscriptEntity | Path | str,
+        job_id: str | None = None,
+        max_clips: int = 5,
+        min_duration_seconds: float = 30.0,
+        max_duration_seconds: float = 60.0,
+    ) -> AnalysisResult:
+        """Executes semantic analysis on a transcript.
+
+        Args:
+            transcript_source: In-memory TranscriptEntity or file path to transcript JSON.
+            job_id: Optional custom job identifier.
+            max_clips: Maximum number of clip candidates to extract.
+            min_duration_seconds: Minimum clip duration constraint.
+            max_duration_seconds: Maximum clip duration constraint.
+
+        Returns:
+            AnalysisResult containing ranked ClipCandidate objects and telemetry.
+        """
+        active_job_id = job_id or f"job-{uuid4().hex[:12]}"
+        transcript = self._resolve_transcript(transcript_source)
+
+        logger.info(
+            "Executing semantic analysis use case",
+            job_id=active_job_id,
+            provider=self.target_provider,
+            max_clips=max_clips,
+            target_duration=f"{min_duration_seconds:.0f}s - {max_duration_seconds:.0f}s",
+            transcript_duration=f"{transcript.duration:.2f}s",
+            segments=len(transcript.segments),
+        )
+
+        start_time = time.perf_counter()
+
+        candidates = await self.analyzer.extract_viral_clips(
+            job_id=active_job_id,
+            transcript=transcript,
+            max_clips=max_clips,
+            min_duration_seconds=min_duration_seconds,
+            max_duration_seconds=max_duration_seconds,
+        )
+
+        elapsed = time.perf_counter() - start_time
+
+        model_name = getattr(self.analyzer, "model_name", "unknown")
+
+        logger.info(
+            "Semantic analysis use case completed",
+            job_id=active_job_id,
+            candidates_extracted=len(candidates),
+            elapsed_seconds=round(elapsed, 2),
+        )
+
+        return AnalysisResult(
+            job_id=active_job_id,
+            candidates=candidates,
+            total_candidates=len(candidates),
+            provider_used=self.target_provider,
+            model_used=model_name,
+            execution_time_seconds=round(elapsed, 2),
+        )
+
+    def _resolve_transcript(
+        self, transcript_source: TranscriptEntity | Path | str
+    ) -> TranscriptEntity:
+        """Parses transcript from file path or validates existing domain entity."""
+        if isinstance(transcript_source, TranscriptEntity):
+            return transcript_source
+
+        path = Path(transcript_source).resolve()
+        if not path.exists():
+            raise FileNotFoundError(f"Transcript JSON file not found: {path}")
+
+        try:
+            content = path.read_text(encoding="utf-8")
+            data = json.loads(content)
+            return TranscriptEntity.model_validate(data)
+        except Exception as exc:
+            raise ValueError(f"Failed to parse valid TranscriptEntity from {path}: {exc}") from exc

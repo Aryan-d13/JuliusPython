@@ -5,6 +5,7 @@ transcribe speech with word-level alignment, and run video automation pipelines.
 """
 
 import asyncio
+import json
 from pathlib import Path
 
 import typer
@@ -13,6 +14,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from julius import __version__
+from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUseCase
 from julius.application.use_cases.ingest_and_prepare_audio import (
     IngestAndPrepareAudioUseCase,
 )
@@ -195,6 +197,116 @@ def transcribe(
             title="Transcript Preview",
             border_style="cyan",
         )
+    )
+
+
+@app.command()
+def analyze(
+    transcript_path: str = typer.Argument(..., help="Path to transcript JSON file"),
+    provider: str | None = typer.Option(
+        None, "--provider", "-p", help="LLM provider (gemini, openai)"
+    ),
+    max_clips: int = typer.Option(5, "--max-clips", "-c", help="Maximum clips to extract"),
+    min_duration: float = typer.Option(
+        30.0, "--min-duration", help="Minimum clip duration in seconds"
+    ),
+    max_duration: float = typer.Option(
+        60.0, "--max-duration", help="Maximum clip duration in seconds"
+    ),
+    output: Path | None = typer.Option(
+        None, "--output", "-o", help="Optional output JSON path for clips"
+    ),
+    job_id: str | None = typer.Option(None, "--job-id", "-j", help="Custom job identifier"),
+):
+    """Analyzes a transcript with LLMs to discover and score viral short-form clip candidates."""
+    resolved_path = Path(transcript_path).resolve()
+    if not resolved_path.exists():
+        console.print(f"[bold red]Transcript file not found:[/bold red] {resolved_path}")
+        raise typer.Exit(code=1)
+
+    settings = get_settings()
+    target_provider = provider or settings.llm_provider
+    console.print(
+        f"[bold blue]Starting semantic content analysis:[/bold blue] {resolved_path.name}"
+    )
+    console.print(
+        f"Provider: [cyan]{target_provider}[/cyan] | Max Clips: [cyan]{max_clips}[/cyan] | Duration: [cyan]{min_duration:.0f}s - {max_duration:.0f}s[/cyan]"
+    )
+
+    use_case = AnalyzeTranscriptUseCase(provider=target_provider)
+
+    with console.status(
+        f"[bold green]Extracting viral clips using {target_provider}...[/bold green]"
+    ):
+        try:
+            result = asyncio.run(
+                use_case.execute(
+                    transcript_source=resolved_path,
+                    job_id=job_id,
+                    max_clips=max_clips,
+                    min_duration_seconds=min_duration,
+                    max_duration_seconds=max_duration,
+                )
+            )
+        except Exception as exc:
+            console.print(f"[bold red]Semantic analysis failed:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+    if not result.candidates:
+        console.print(
+            "[bold yellow]No clip candidates met the criteria or duration thresholds.[/bold yellow]"
+        )
+        return
+
+    # Render summary table
+    table = Table(
+        title=f"Discovered Viral Clip Candidates ({len(result.candidates)})",
+        show_header=True,
+        header_style="bold magenta",
+    )
+    table.add_column("#", style="cyan", width=3)
+    table.add_column("Title", style="bold white")
+    table.add_column("Timestamps", style="yellow")
+    table.add_column("Duration", style="green", width=9)
+    table.add_column("Virality", style="bold red", width=9)
+    table.add_column("Completeness", style="cyan", width=12)
+    table.add_column("Category", style="magenta")
+
+    for i, clip in enumerate(result.candidates, 1):
+        table.add_row(
+            str(i),
+            clip.title,
+            f"{clip.start_time:.1f}s - {clip.end_time:.1f}s",
+            f"{clip.duration:.1f}s",
+            f"{clip.virality_score}/100",
+            f"{clip.completeness_score}/10",
+            clip.category.upper(),
+        )
+
+    console.print(table)
+
+    # Detailed hooks panel
+    for i, clip in enumerate(result.candidates, 1):
+        content_box = (
+            f'[bold yellow]Hook:[/bold yellow] "{clip.hook}"\n\n'
+            f"[bold cyan]Rationale:[/bold cyan] {clip.rationale}\n"
+            f"[bold green]Tags:[/bold green] {' '.join(clip.tags)}"
+        )
+        console.print(
+            Panel(
+                content_box,
+                title=f"Clip #{i}: {clip.title} (Score: {clip.virality_score})",
+                border_style="blue",
+            )
+        )
+
+    # Save output JSON
+    out_json = output or resolved_path.with_name(f"{resolved_path.stem}_clips.json")
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    serialized = [c.model_dump() for c in result.candidates]
+    out_json.write_text(json.dumps(serialized, indent=2, ensure_ascii=False), encoding="utf-8")
+    console.print(
+        f"[bold green]Exported {len(result.candidates)} clip candidates to:[/bold green] {out_json}"
     )
 
 

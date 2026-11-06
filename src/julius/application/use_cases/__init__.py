@@ -1,5 +1,9 @@
 """Application use cases package."""
 
+from julius.application.use_cases.analyze_transcript import (
+    AnalysisResult,
+    AnalyzeTranscriptUseCase,
+)
 from julius.application.use_cases.ingest_and_prepare_audio import (
     IngestAndPrepareAudioUseCase,
     IngestionResult,
@@ -10,6 +14,8 @@ from julius.application.use_cases.transcribe_audio import (
 )
 
 __all__ = [
+    "AnalysisResult",
+    "AnalyzeTranscriptUseCase",
     "IngestAndPrepareAudioUseCase",
     "IngestionResult",
     "TranscribeAudioUseCase",

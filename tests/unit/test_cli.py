@@ -31,6 +31,7 @@ def test_cli_transcribe_missing_file():
 
 def test_cli_transcribe_command_mocked(tmp_path: Path, monkeypatch):
     from unittest.mock import AsyncMock, patch
+
     from julius.application.use_cases.transcribe_audio import TranscriptionResult
     from julius.domain.models.transcript import TranscriptEntity, TranscriptSegment, WordTiming
 
@@ -70,3 +71,59 @@ def test_cli_transcribe_command_mocked(tmp_path: Path, monkeypatch):
         assert "Transcription Metrics" in result.stdout
         assert "CUDA" in result.stdout
         assert out_json.exists()
+
+
+def test_cli_analyze_missing_file():
+    result = runner.invoke(app, ["analyze", "nonexistent_transcript.json"])
+    assert result.exit_code == 1
+    assert "Transcript file not found" in result.stdout
+
+
+def test_cli_analyze_command_mocked(tmp_path: Path):
+    from unittest.mock import AsyncMock, patch
+
+    from julius.application.use_cases.analyze_transcript import AnalysisResult
+    from julius.domain.models.clip import ClipCandidate
+
+    fake_transcript = tmp_path / "valid.transcript.json"
+    fake_transcript.write_text(
+        '{"language": "en", "duration": 40.0, "segments": []}', encoding="utf-8"
+    )
+
+    mock_analysis_result = AnalysisResult(
+        job_id="job-cli-analysis",
+        candidates=[
+            ClipCandidate(
+                id="clip-cli-01",
+                job_id="job-cli-analysis",
+                start_time=5.0,
+                end_time=38.0,
+                title="The Best AI CLI in the World",
+                hook="You will not believe how fast Julius CLI extracts clips.",
+                summary="Clip overview summary.",
+                virality_score=97,
+                completeness_score=10,
+                category="insight",
+                language="en",
+                rationale="Incredible opening hook with strong delivery.",
+                tags=["#julius", "#cli", "#ai"],
+            )
+        ],
+        total_candidates=1,
+        provider_used="gemini",
+        model_used="gemini-2.0-flash",
+        execution_time_seconds=1.45,
+    )
+
+    with patch(
+        "julius.application.use_cases.analyze_transcript.AnalyzeTranscriptUseCase.execute",
+        new_callable=AsyncMock,
+        return_value=mock_analysis_result,
+    ):
+        out_clips = tmp_path / "clips.json"
+        result = runner.invoke(app, ["analyze", str(fake_transcript), "--output", str(out_clips)])
+        assert result.exit_code == 0
+        assert "Discovered Viral Clip Candidates" in result.stdout
+        assert "The Best AI CLI in the World" in result.stdout
+        assert "97/100" in result.stdout
+        assert out_clips.exists()
