@@ -1,0 +1,16 @@
+# =============================================================================
+# Julius Staging Environment Configuration (India: asia-south1 / Mumbai)
+# Rename this file to terraform.tfvars and populate with your GCP project details.
+# DO NOT commit files containing real credentials or project IDs.
+# =============================================================================
+
+project_id = "YOUR_GCP_PROJECT_ID"
+region     = "asia-south1"
+zone       = "asia-south1-a"
+
+api_container_image    = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/julius-api-staging/api:latest"
+worker_container_image = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/julius-worker-staging/worker:latest"
+
+use_spot_instances = false
+gpu_type           = "nvidia-l4"
+machine_type       = "g2-standard-4"

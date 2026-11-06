@@ -1,0 +1,17 @@
+# =============================================================================
+# Julius Production Environment Configuration (India: asia-south1 / Mumbai)
+# Rename this file to terraform.tfvars and populate with your GCP project details.
+# DO NOT commit files containing real credentials or project IDs.
+# =============================================================================
+
+project_id = "YOUR_GCP_PROJECT_ID"
+region     = "asia-south1"    # Mumbai, India
+zone       = "asia-south1-a"  # Mumbai Zone A
+
+# Production Container Image Releases (pinned with immutable release tags or SHAs)
+api_container_image    = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/julius-api-production/api:v1.0.0"
+worker_container_image = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/julius-worker-production/worker:v1.0.0"
+
+# Production Compute Specifications
+gpu_type     = "nvidia-l4"     # Modern 24GB Ada Lovelace GPU
+machine_type = "g2-standard-8" # 8 vCPU, 32GB RAM

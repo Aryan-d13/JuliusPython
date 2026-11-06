@@ -124,3 +124,4 @@ If multiple workers exhaust GPU VRAM on an entry-level GPU (e.g. 4GB RTX 3050):
 1. **Live Captions in Preview:** The browser video player previews the rendered MP4 with burned subtitles directly; WebVTT sidecar streaming is supported via `/api/v1/jobs/{job_id}/preview`.
 2. **Devanagari Subtitle Font Dependency:** Accurate rendering of Hindi conjunct characters in ASS subtitles requires a Unicode OpenType font (e.g. *Nirmala UI* or *Noto Sans Devanagari*) installed in the system font directory.
 3. **Single-Node SQLite Concurrency:** SQLite in WAL mode reliably scales up to tens of concurrent worker processes on local NVMe storage. For horizontally distributed multi-server deployments, configure `JULIUS_DATABASE_URL=postgresql+asyncpg://user:pass@host/julius`.
+

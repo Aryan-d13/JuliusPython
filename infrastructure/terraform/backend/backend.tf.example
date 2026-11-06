@@ -1,0 +1,10 @@
+# Template for Remote Terraform State using Google Cloud Storage (GCS)
+# Copy this file to backend.tf in each environment directory (e.g. environments/dev/backend.tf)
+# and replace the bucket name with your actual bootstrapped GCS bucket.
+
+terraform {
+  backend "gcs" {
+    bucket = "REPLACE_WITH_YOUR_TERRAFORM_STATE_BUCKET_NAME"
+    prefix = "julius/environments/ENVIRONMENT_NAME" # e.g. dev, staging, or production
+  }
+}
