@@ -177,6 +177,11 @@ class MediaDownloader:
                 if total > 0:
                     fraction = min(1.0, max(0.0, downloaded / total))
                     progress_callback(fraction)
+                elif d.get("fragment_count") and d.get("fragment_index"):
+                    frag_count = d["fragment_count"] or 1
+                    frag_index = d["fragment_index"] or 0
+                    fraction = min(1.0, max(0.0, frag_index / frag_count))
+                    progress_callback(fraction)
             elif d.get("status") == "finished" and progress_callback:
                 progress_callback(1.0)
 

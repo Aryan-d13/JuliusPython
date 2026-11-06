@@ -232,6 +232,7 @@ class JobWorker:
         if self.ingest_use_case is None:
             raise RuntimeError("IngestAndPrepareAudioUseCase not configured on worker")
 
+        loop = asyncio.get_running_loop()
         last_progress_time = 0.0
 
         def _on_ingest_progress(stage_name: str, fraction: float):
@@ -242,8 +243,18 @@ class JobWorker:
                 pct = int(fraction * 100)
                 job.stage_progress = round(0.05 + fraction * 0.15, 2)
                 job.current_stage = f"Downloading source media ({pct}%)"
-                asyncio.create_task(self.repository.update(job))
-                asyncio.create_task(self._emit_event(job, "STAGE_PROGRESS"))
+
+                async def _save_and_emit():
+                    try:
+                        await self.repository.update(job)
+                        await self._emit_event(job, "STAGE_PROGRESS")
+                    except Exception as err:
+                        logger.debug("progress_emit_err", error=str(err))
+
+                try:
+                    asyncio.run_coroutine_threadsafe(_save_and_emit(), loop)
+                except Exception as loop_err:
+                    logger.debug("threadsafe_dispatch_err", error=str(loop_err))
 
         ingest_result = await self.ingest_use_case.execute(
             source=target_source,
