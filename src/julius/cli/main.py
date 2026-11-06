@@ -14,6 +14,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from julius import __version__
+from julius.api.services.event_service import EventService
 from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUseCase
 from julius.application.use_cases.ingest_and_prepare_audio import (
     IngestAndPrepareAudioUseCase,
@@ -518,6 +519,7 @@ def worker_start(
         transcribe_uc = TranscribeAudioUseCase()
         analyze_uc = AnalyzeTranscriptUseCase()
         render_uc = RenderClipUseCase()
+        event_service = EventService(settings=settings)
 
         pool = WorkerPool(
             queue=queue,
@@ -529,6 +531,7 @@ def worker_start(
             analyze_use_case=analyze_uc,
             render_use_case=render_uc,
             settings=settings,
+            event_service=event_service,
         )
 
         await pool.start()

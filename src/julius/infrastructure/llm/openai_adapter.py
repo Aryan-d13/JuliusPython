@@ -89,12 +89,31 @@ class OpenAISemanticAdapter(ISemanticAnalyzer):
             )
 
         if transcript.duration < min_duration_seconds:
-            logger.warning(
-                "Transcript duration is shorter than target minimum clip duration",
+            logger.info(
+                "Transcript duration is shorter than target minimum clip duration; packaging full excerpt as clip",
                 duration=transcript.duration,
                 min_duration=min_duration_seconds,
             )
-            return []
+            words = transcript.words
+            start = 0.0
+            end = transcript.duration
+            hook = " ".join(w.word for w in words[:10]) if words else transcript.full_text[:50]
+            return [
+                ClipCandidate(
+                    id=f"clip-{uuid4().hex[:8]}",
+                    job_id=job_id,
+                    start_time=start,
+                    end_time=end,
+                    duration=round(end - start, 2),
+                    title="Key Highlight",
+                    hook=hook or "Highlight",
+                    virality_score=85,
+                    rationale="Video duration is shorter than standard clip threshold; full media packaged as primary vertical short.",
+                    summary=transcript.full_text[:200],
+                    category="education",
+                    language=transcript.language or "en",
+                )
+            ]
 
         logger.info(
             "Starting OpenAI semantic transcript analysis",
