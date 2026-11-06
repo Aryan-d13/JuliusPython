@@ -1,0 +1,300 @@
+"""Pipeline Job Worker.
+
+Executes end-to-end video processing pipelines asynchronously:
+Ingest -> Prepare Audio -> Transcribe -> Analyze -> Render -> Complete.
+"""
+
+import asyncio
+import shutil
+from pathlib import Path
+from typing import Any
+
+from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUseCase
+from julius.application.use_cases.ingest_and_prepare_audio import IngestAndPrepareAudioUseCase
+from julius.application.use_cases.render_clip import RenderClipUseCase
+from julius.application.use_cases.transcribe_audio import TranscribeAudioUseCase
+from julius.config.settings import Settings, get_settings
+from julius.core.logging import get_logger
+from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.models.job import JobEntity, JobStatus
+from julius.infrastructure.queue.redis_queue import RedisTaskQueue
+
+logger = get_logger(__name__)
+
+
+class JobCancelledException(Exception):
+    """Raised internally when job cancellation is detected."""
+
+
+class JobWorker:
+    """Worker instance processing individual jobs through the Julius pipeline."""
+
+    def __init__(
+        self,
+        worker_id: str,
+        queue: RedisTaskQueue,
+        repository: IJobRepository,
+        ingest_use_case: IngestAndPrepareAudioUseCase | None = None,
+        transcribe_use_case: TranscribeAudioUseCase | None = None,
+        analyze_use_case: AnalyzeTranscriptUseCase | None = None,
+        render_use_case: RenderClipUseCase | None = None,
+        gpu_semaphore: asyncio.Semaphore | None = None,
+        settings: Settings | None = None,
+        cleanup_scratch: bool = False,
+        min_idle_recovery_seconds: int = 120,
+    ) -> None:
+        self.worker_id = worker_id
+        self.queue = queue
+        self.repository = repository
+        self.ingest_use_case = ingest_use_case
+        self.transcribe_use_case = transcribe_use_case
+        self.analyze_use_case = analyze_use_case
+        self.render_use_case = render_use_case
+        self.gpu_semaphore = gpu_semaphore or asyncio.Semaphore(1)
+        self.settings = settings or get_settings()
+        self.cleanup_scratch = cleanup_scratch
+        self.min_idle_recovery_seconds = min_idle_recovery_seconds
+
+    async def _check_cancellation(self, job: JobEntity) -> None:
+        """Polls repository to verify whether operator requested job cancellation."""
+        current = await self.repository.get_by_id(job.id)
+        if current is not None and current.cancellation_requested:
+            job.cancellation_requested = True
+            raise JobCancelledException(f"Job {job.id} was cancelled by operator")
+
+    async def process_one_job(self, timeout_seconds: int = 5) -> bool:
+        """Pulls a single job message from the task queue and processes it through the pipeline.
+
+        Returns:
+            True if a message was dequeued and handled (success, failure, or cancelled).
+            False if queue was empty on timeout.
+        """
+        dequeued = await self.queue.dequeue_message(
+            timeout_seconds=timeout_seconds,
+            min_idle_recovery_seconds=self.min_idle_recovery_seconds,
+        )
+        if dequeued is None:
+            return False
+
+        msg_id, job_id, retry_count = dequeued
+        log = logger.bind(worker_id=self.worker_id, job_id=job_id, retry_count=retry_count)
+        log.info("worker_picked_up_job", message_id=msg_id)
+
+        # Acquire distributed lease lock to ensure no duplicate concurrent processing
+        lease_key = f"job:{job_id}"
+        has_lease = await self.queue.acquire_lease(lease_key, ttl_seconds=600)
+        if not has_lease:
+            log.warning("could_not_acquire_job_lease_skipping")
+            return False
+
+        scratch_dir = self.settings.temp_dir / f"job_{job_id}"
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            job = await self.repository.get_by_id(job_id)
+            if job is None:
+                log.warning("job_not_found_in_repository_dropping")
+                await self.queue.ack_job(msg_id)
+                await self.queue.release_lease(lease_key)
+                return True
+
+            if job.status.is_terminal:
+                log.info("job_already_terminal_skipping", status=job.status.value)
+                await self.queue.ack_job(msg_id)
+                await self.queue.release_lease(lease_key)
+                return True
+
+            if job.cancellation_requested:
+                job.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
+                await self.repository.update(job)
+                await self.queue.ack_job(msg_id)
+                await self.queue.release_lease(lease_key)
+                return True
+
+            # Execute pipeline
+            await self._execute_pipeline(job=job, scratch_dir=scratch_dir, log=log)
+
+            # Success: acknowledge message and release lease
+            await self.queue.ack_job(msg_id)
+            log.info("pipeline_completed_successfully")
+
+        except JobCancelledException as e:
+            log.info("pipeline_aborted_due_to_cancellation", reason=str(e))
+            current = await self.repository.get_by_id(job_id)
+            if current and not current.status.is_terminal:
+                current.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
+                await self.repository.update(current)
+            await self.queue.ack_job(msg_id)
+
+        except Exception as exc:
+            log.exception("pipeline_stage_failed", error=str(exc))
+            current = await self.repository.get_by_id(job_id)
+            if current and not current.status.is_terminal:
+                current.mark_failed(
+                    error=str(exc),
+                    error_details={
+                        "error_type": type(exc).__name__,
+                        "error_message": str(exc),
+                        "worker_id": self.worker_id,
+                        "retry_count": retry_count,
+                    },
+                )
+                await self.repository.update(current)
+
+            # Route to retry or dead-letter queue via nack
+            await self.queue.nack_job(
+                message_id=msg_id,
+                job_id=job_id,
+                error=str(exc),
+                retry_count=retry_count,
+                max_retries=current.max_retries if current else 3,
+            )
+
+        finally:
+            await self.queue.release_lease(lease_key)
+            if self.cleanup_scratch and scratch_dir.exists():
+                try:
+                    shutil.rmtree(scratch_dir, ignore_errors=True)
+                except OSError as cleanup_err:
+                    log.debug("scratch_cleanup_error", error=str(cleanup_err))
+
+        return True
+
+    async def _execute_pipeline(
+        self,
+        job: JobEntity,
+        scratch_dir: Path,
+        log: Any,
+    ) -> None:
+        """Executes each stage sequentially, persisting status and validating cancellation."""
+        target_source = job.source_url or job.local_source_path
+        if not target_source:
+            raise ValueError("Job has neither source_url nor local_source_path specified")
+
+        # -------------------------------------------------------------
+        # STAGE 1: DOWNLOADING
+        # -------------------------------------------------------------
+        job.transition_to(
+            JobStatus.DOWNLOADING,
+            progress=0.1,
+            stage="Downloading source media",
+        )
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        if self.ingest_use_case is None:
+            raise RuntimeError("IngestAndPrepareAudioUseCase not configured on worker")
+
+        ingest_result = await self.ingest_use_case.execute(source=target_source, job_id=job.id)
+        await self._check_cancellation(job)
+        job.local_source_path = str(ingest_result.source_path)
+        job.media_metadata = ingest_result.probe.model_dump(mode="json")
+
+        # -------------------------------------------------------------
+        # STAGE 2: PREPARING_AUDIO
+        # -------------------------------------------------------------
+        job.transition_to(
+            JobStatus.PREPARING_AUDIO,
+            progress=0.25,
+            stage="Normalizing audio stream (EBU R128)",
+        )
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        # -------------------------------------------------------------
+        # STAGE 3: TRANSCRIBING (GPU-gated)
+        # -------------------------------------------------------------
+        job.transition_to(
+            JobStatus.TRANSCRIBING,
+            progress=0.45,
+            stage="Transcribing speech with Whisper",
+        )
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        if self.transcribe_use_case is None:
+            raise RuntimeError("TranscribeAudioUseCase not configured on worker")
+
+        async with self.gpu_semaphore:
+            transcribe_result = await self.transcribe_use_case.execute(
+                audio_path=ingest_result.audio_wav_path,
+                job_id=job.id,
+                language=self.settings.whisper_language,
+            )
+
+        await self._check_cancellation(job)
+        transcript_file = scratch_dir / "transcript.json"
+        transcript_file.write_text(
+            transcribe_result.transcript.model_dump_json(indent=2),
+            encoding="utf-8",
+        )
+        job.transcript_path = str(transcript_file)
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        # -------------------------------------------------------------
+        # STAGE 4: ANALYZING (LLM)
+        # -------------------------------------------------------------
+        job.transition_to(
+            JobStatus.ANALYZING,
+            progress=0.65,
+            stage="Selecting viral clips with LLM",
+        )
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        if self.analyze_use_case is None:
+            raise RuntimeError("AnalyzeTranscriptUseCase not configured on worker")
+
+        analysis_result = await self.analyze_use_case.execute(
+            transcript_source=transcribe_result.transcript,
+            job_id=job.id,
+        )
+        await self._check_cancellation(job)
+        job.clip_candidates = [c.model_dump(mode="json") for c in analysis_result.candidates]
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        # -------------------------------------------------------------
+        # STAGE 5: RENDERING (GPU-gated)
+        # -------------------------------------------------------------
+        job.transition_to(
+            JobStatus.RENDERING,
+            progress=0.85,
+            stage="Rendering vertical video clips",
+        )
+        await self.repository.update(job)
+        await self._check_cancellation(job)
+
+        rendered_outputs: list[dict[str, Any]] = []
+        clip_ids: list[str] = []
+
+        if self.render_use_case is not None and analysis_result.candidates:
+            render_dir = scratch_dir / "renders"
+            render_dir.mkdir(parents=True, exist_ok=True)
+
+            for candidate in analysis_result.candidates:
+                await self._check_cancellation(job)
+                async with self.gpu_semaphore:
+                    render_result = await self.render_use_case.execute(
+                        source_video=ingest_result.source_path,
+                        clip=candidate,
+                        transcript=transcribe_result.transcript,
+                        output_dir=render_dir,
+                    )
+                rendered_outputs.append(render_result.model_dump(mode="json"))
+                clip_ids.append(render_result.clip_id)
+
+        job.rendered_clips = rendered_outputs
+        job.clips = clip_ids
+        await self.repository.update(job)
+
+        # -------------------------------------------------------------
+        # STAGE 6: COMPLETED
+        # -------------------------------------------------------------
+        job.transition_to(
+            JobStatus.COMPLETED,
+            progress=1.0,
+            stage="All clips rendered successfully",
+        )
+        await self.repository.update(job)

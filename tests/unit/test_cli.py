@@ -200,3 +200,73 @@ def test_cli_render_command_mocked(tmp_path: Path):
         assert "Rendered Video Clips" in result.stdout
         assert "1080x1920" in result.stdout
         assert "H264_NVENC" in result.stdout
+
+
+def test_cli_jobs_submit_and_list_and_status(tmp_path: Path):
+    db_file = tmp_path / "cli_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+
+    # Submit job
+    res_sub = runner.invoke(
+        app,
+        [
+            "jobs",
+            "submit",
+            "https://youtube.com/watch?v=123",
+            "--job-id",
+            "job-cli-test-01",
+            "--db-url",
+            db_url,
+        ],
+    )
+    assert res_sub.exit_code == 0
+    assert "Job successfully submitted" in res_sub.stdout
+    assert "job-cli-test-01" in res_sub.stdout
+
+    # List jobs
+    res_list = runner.invoke(app, ["jobs", "list", "--db-url", db_url])
+    assert res_list.exit_code == 0
+    assert "job-cli-test" in res_list.stdout
+    assert "QUEUED" in res_list.stdout
+
+    # Status of job
+    res_stat = runner.invoke(app, ["jobs", "status", "job-cli-test-01", "--db-url", db_url])
+    assert res_stat.exit_code == 0
+    assert "job-cli-test-01" in res_stat.stdout
+    assert "QUEUED" in res_stat.stdout
+
+
+def test_cli_jobs_cancel_and_retry(tmp_path: Path):
+    db_file = tmp_path / "cli_test_cancel.db"
+    db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+
+    # Submit
+    runner.invoke(
+        app,
+        [
+            "jobs",
+            "submit",
+            "https://youtube.com/watch?v=123",
+            "--job-id",
+            "job-cli-cancel-01",
+            "--db-url",
+            db_url,
+        ],
+    )
+
+    # Cancel
+    res_cancel = runner.invoke(app, ["jobs", "cancel", "job-cli-cancel-01", "--db-url", db_url])
+    assert res_cancel.exit_code == 0
+    assert "cancellation requested" in res_cancel.stdout.lower()
+
+    # Retry the cancelled job
+    res_retry = runner.invoke(app, ["jobs", "retry", "job-cli-cancel-01", "--db-url", db_url])
+    assert res_retry.exit_code == 0
+    assert "successfully re-enqueued" in res_retry.stdout.lower()
+
+
+def test_cli_jobs_queue_health():
+    result = runner.invoke(app, ["jobs", "queue-health"])
+    assert result.exit_code == 0
+    assert "Redis Task Queue Health" in result.stdout
+    assert "Primary Stream" in result.stdout

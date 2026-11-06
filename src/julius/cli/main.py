@@ -22,17 +22,26 @@ from julius.application.use_cases.render_clip import RenderClipUseCase
 from julius.application.use_cases.transcribe_audio import TranscribeAudioUseCase
 from julius.config.settings import get_settings
 from julius.domain.models.clip import ClipCandidate
+from julius.domain.models.job import JobEntity, JobStatus
 from julius.domain.models.render import LayoutMode
 from julius.domain.models.transcript import TranscriptEntity
 from julius.infrastructure.audio.transcription_cache import TranscriptionCache
 from julius.infrastructure.audio.whisper_engine import WhisperEngine
 from julius.infrastructure.media.render_engine import RenderError
+from julius.infrastructure.queue.redis_queue import RedisTaskQueue
+from julius.infrastructure.storage.sqlite_repository import SqliteJobRepository
+from julius.workers.worker_pool import WorkerPool
 
 app = typer.Typer(
     name="julius",
     help="Julius Autonomous AI Video Automation Platform CLI",
     add_completion=False,
 )
+worker_app = typer.Typer(help="Manage background workers and pool processing")
+jobs_app = typer.Typer(help="Manage asynchronous jobs and lifecycle state")
+
+app.add_typer(worker_app, name="worker")
+app.add_typer(jobs_app, name="jobs")
 console = Console()
 
 
@@ -457,6 +466,391 @@ def render(
             f"[bold green]Successfully rendered {len(rendered_results)} vertical video(s)![/bold green]\n"
             f"Output directory:\n[bold white]{rendered_results[0].video_path.parent}[/bold white]",
             title="Rendering Complete",
+            border_style="green",
+        )
+    )
+
+
+# ==============================================================================
+# Worker & Job Orchestration CLI Commands
+# ==============================================================================
+
+
+@worker_app.command("start")
+def worker_start(
+    concurrency: int = typer.Option(
+        2, "--concurrency", "-c", help="Number of concurrent worker tasks"
+    ),
+    gpu_concurrency: int = typer.Option(
+        1, "--gpu-concurrency", "-g", help="Maximum concurrent GPU rendering tasks"
+    ),
+    consumer_name: str | None = typer.Option(
+        None, "--name", "-n", help="Unique worker consumer identifier"
+    ),
+    redis_url: str | None = typer.Option(None, "--redis-url", help="Redis connection URL"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
+):
+    """Starts the background pipeline worker pool to process queued video jobs."""
+    settings = get_settings()
+    actual_redis_url = redis_url or settings.redis_url
+    actual_db_url = db_url or settings.database_url
+
+    console.print(
+        Panel(
+            f"[bold green]Starting Julius Worker Pool[/bold green]\n"
+            f"Concurrency: [cyan]{concurrency}[/cyan] | GPU Concurrency: [cyan]{gpu_concurrency}[/cyan]\n"
+            f"Redis: [yellow]{actual_redis_url}[/yellow] | DB: [yellow]{actual_db_url}[/yellow]",
+            title="Worker Daemon",
+            border_style="green",
+        )
+    )
+
+    async def _run():
+        repo = SqliteJobRepository(db_url=actual_db_url)
+        await repo.init_db()
+
+        queue = RedisTaskQueue(
+            redis_url=actual_redis_url,
+            consumer_name=consumer_name,
+        )
+
+        ingest_uc = IngestAndPrepareAudioUseCase()
+        transcribe_uc = TranscribeAudioUseCase()
+        analyze_uc = AnalyzeTranscriptUseCase()
+        render_uc = RenderClipUseCase()
+
+        pool = WorkerPool(
+            queue=queue,
+            repository=repo,
+            concurrency=concurrency,
+            gpu_concurrency=gpu_concurrency,
+            ingest_use_case=ingest_uc,
+            transcribe_use_case=transcribe_uc,
+            analyze_use_case=analyze_uc,
+            render_use_case=render_uc,
+            settings=settings,
+        )
+
+        await pool.start()
+        pool.register_signal_handlers()
+
+        console.print(
+            "[bold green]Workers running. Press Ctrl+C to terminate cleanly.[/bold green]"
+        )
+        try:
+            while not pool.stop_event.is_set():
+                await asyncio.sleep(0.5)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            console.print(
+                "\n[bold yellow]Termination requested. Shutting down worker pool...[/bold yellow]"
+            )
+        finally:
+            await pool.stop()
+            await queue.close()
+            await repo.close()
+            console.print("[bold green]Worker pool shutdown completed.[/bold green]")
+
+    try:
+        asyncio.run(_run())
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    except Exception as exc:
+        console.print(f"[bold red]Worker pool failed to start:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+@jobs_app.command("list")
+def jobs_list(
+    status: str | None = typer.Option(
+        None, "--status", "-s", help="Filter by JobStatus (e.g. QUEUED, COMPLETED)"
+    ),
+    limit: int = typer.Option(50, "--limit", "-l", help="Max jobs to fetch"),
+    offset: int = typer.Option(0, "--offset", "-o", help="Query offset"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
+):
+    """Lists video processing jobs with optional status filter."""
+    settings = get_settings()
+    actual_db_url = db_url or settings.database_url
+
+    filter_status = None
+    if status is not None:
+        try:
+            filter_status = JobStatus(status.upper())
+        except ValueError:
+            console.print(
+                f"[bold red]Invalid status:[/bold red] {status}. Choose from: {[s.value for s in JobStatus]}"
+            )
+            raise typer.Exit(code=1)
+
+    async def _fetch():
+        repo = SqliteJobRepository(db_url=actual_db_url)
+        await repo.init_db()
+        jobs = await repo.list_jobs(status=filter_status, limit=limit, offset=offset)
+        total = await repo.count_jobs(status=filter_status)
+        await repo.close()
+        return jobs, total
+
+    jobs, total = asyncio.run(_fetch())
+
+    table = Table(
+        title=f"Jobs (Total: {total}, Showing: {len(jobs)})",
+        show_header=True,
+        header_style="bold magenta",
+    )
+    table.add_column("Job ID", style="cyan")
+    table.add_column("Status", style="bold")
+    table.add_column("Stage", style="white")
+    table.add_column("Progress", style="yellow")
+    table.add_column("Retries", style="magenta")
+    table.add_column("Clips", style="green")
+    table.add_column("Created", style="dim")
+
+    for j in jobs:
+        status_color = (
+            "green"
+            if j.status == JobStatus.COMPLETED
+            else (
+                "red"
+                if j.status == JobStatus.FAILED
+                else ("yellow" if j.status == JobStatus.CANCELLED else "cyan")
+            )
+        )
+        table.add_row(
+            j.id,
+            f"[{status_color}]{j.status.value}[/{status_color}]",
+            j.current_stage or "-",
+            f"{j.stage_progress * 100:.0f}%",
+            f"{j.retry_count}/{j.max_retries}",
+            str(len(j.clips)),
+            j.created_at.strftime("%Y-%m-%d %H:%M"),
+        )
+
+    console.print(table)
+
+
+@jobs_app.command("status")
+def jobs_status(
+    job_id: str = typer.Argument(..., help="Job identifier to inspect"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
+):
+    """Shows detailed telemetry and metadata for a specific job."""
+    settings = get_settings()
+    actual_db_url = db_url or settings.database_url
+
+    async def _get():
+        repo = SqliteJobRepository(db_url=actual_db_url)
+        await repo.init_db()
+        job = await repo.get_by_id(job_id)
+        await repo.close()
+        return job
+
+    job = asyncio.run(_get())
+    if job is None:
+        console.print(f"[bold red]Job not found:[/bold red] {job_id}")
+        raise typer.Exit(code=1)
+
+    table = Table(title=f"Job Details: {job.id}", show_header=True, header_style="bold magenta")
+    table.add_column("Field", style="cyan")
+    table.add_column("Value", style="green")
+
+    status_color = (
+        "green"
+        if job.status == JobStatus.COMPLETED
+        else ("red" if job.status == JobStatus.FAILED else "cyan")
+    )
+    table.add_row("Status", f"[{status_color}]{job.status.value}[/{status_color}]")
+    table.add_row("Current Stage", job.current_stage or "None")
+    table.add_row("Stage Progress", f"{job.stage_progress * 100:.1f}%")
+    table.add_row("Source", job.source_url or job.local_source_path or "None")
+    table.add_row("Retries", f"{job.retry_count} / {job.max_retries}")
+    table.add_row("Cancellation Requested", str(job.cancellation_requested))
+    table.add_row("Created At", job.created_at.isoformat())
+    table.add_row("Updated At", job.updated_at.isoformat())
+    table.add_row("Completed At", job.completed_at.isoformat() if job.completed_at else "-")
+    if job.error_message:
+        table.add_row("Error", f"[bold red]{job.error_message}[/bold red]")
+    if job.error_details:
+        table.add_row("Error Details", json.dumps(job.error_details, indent=2))
+    table.add_row("Clip Candidates Extracted", str(len(job.clip_candidates)))
+    table.add_row("Rendered Clips Count", str(len(job.rendered_clips)))
+    if job.rendered_clips:
+        clip_paths = [c.get("video_path") for c in job.rendered_clips if "video_path" in c]
+        table.add_row("Rendered Videos", "\n".join(str(p) for p in clip_paths))
+
+    console.print(table)
+
+
+@jobs_app.command("cancel")
+def jobs_cancel(
+    job_id: str = typer.Argument(..., help="Job identifier to cancel"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
+):
+    """Requests cancellation of a pending or active job."""
+    settings = get_settings()
+    actual_db_url = db_url or settings.database_url
+
+    async def _cancel():
+        repo = SqliteJobRepository(db_url=actual_db_url)
+        await repo.init_db()
+        job = await repo.get_by_id(job_id)
+        if job is None:
+            await repo.close()
+            return None, "Job not found"
+        if job.status.is_terminal:
+            await repo.close()
+            return None, f"Cannot cancel job in terminal status {job.status.value}"
+
+        job.request_cancellation()
+        await repo.update(job)
+        await repo.close()
+        return job, None
+
+    job, err = asyncio.run(_cancel())
+    if err:
+        console.print(f"[bold red]Cancellation error:[/bold red] {err}")
+        raise typer.Exit(code=1)
+
+    console.print(
+        Panel(
+            f"[bold yellow]Job {job_id} cancellation requested.[/bold yellow]\n"
+            f"Current status: [cyan]{job.status.value}[/cyan]",
+            title="Cancellation Submitted",
+            border_style="yellow",
+        )
+    )
+
+
+@jobs_app.command("retry")
+def jobs_retry(
+    job_id: str = typer.Argument(..., help="Failed job identifier to retry"),
+    redis_url: str | None = typer.Option(None, "--redis-url", help="Redis connection URL"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
+):
+    """Resets a failed job to QUEUED and re-submits it to the processing queue."""
+    settings = get_settings()
+    actual_redis_url = redis_url or settings.redis_url
+    actual_db_url = db_url or settings.database_url
+
+    async def _retry():
+        repo = SqliteJobRepository(db_url=actual_db_url)
+        await repo.init_db()
+        job = await repo.get_by_id(job_id)
+        if job is None:
+            await repo.close()
+            return None, "Job not found"
+
+        try:
+            job.reset_for_retry()
+        except ValueError as e:
+            await repo.close()
+            return None, str(e)
+
+        await repo.update(job)
+        await repo.close()
+
+        queue = RedisTaskQueue(redis_url=actual_redis_url)
+        await queue.enqueue_job(job_id=job.id, priority=0, retry_count=job.retry_count)
+        await queue.close()
+        return job, None
+
+    job, err = asyncio.run(_retry())
+    if err:
+        console.print(f"[bold red]Retry error:[/bold red] {err}")
+        raise typer.Exit(code=1)
+
+    console.print(
+        Panel(
+            f"[bold green]Job {job_id} successfully re-enqueued for execution![/bold green]\n"
+            f"New status: [cyan]{job.status.value}[/cyan] | Retry attempt: [magenta]{job.retry_count}/{job.max_retries}[/magenta]",
+            title="Job Re-enqueued",
+            border_style="green",
+        )
+    )
+
+
+@jobs_app.command("queue-health")
+def jobs_queue_health(
+    redis_url: str | None = typer.Option(None, "--redis-url", help="Redis connection URL"),
+):
+    """Displays health, pending messages, DLQ count, and registered workers from Redis."""
+    settings = get_settings()
+    actual_redis_url = redis_url or settings.redis_url
+
+    async def _health():
+        queue = RedisTaskQueue(redis_url=actual_redis_url)
+        health = await queue.get_queue_health()
+        await queue.close()
+        return health
+
+    try:
+        health = asyncio.run(_health())
+    except Exception as exc:
+        console.print(f"[bold red]Failed to query Redis health:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    table = Table(title="Redis Task Queue Health", show_header=True, header_style="bold magenta")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", style="green")
+
+    table.add_row("Primary Stream", health["stream_key"])
+    table.add_row("Consumer Group", health["group_name"])
+    table.add_row("Queued Tasks (Length)", str(health["stream_length"]))
+    table.add_row("Pending Unacked Tasks", str(health["pending_count"]))
+    table.add_row("Dead-Letter Queue Key", health["dlq_key"])
+    table.add_row("Dead-Letter Count", str(health["dlq_length"]))
+    table.add_row("Active Workers Online", str(health["active_worker_count"]))
+
+    console.print(table)
+
+
+@jobs_app.command("submit")
+def jobs_submit(
+    source: str = typer.Argument(..., help="Path to video file or YouTube URL"),
+    job_id: str | None = typer.Option(None, "--job-id", "-j", help="Custom job identifier"),
+    priority: int = typer.Option(0, "--priority", "-p", help="Job priority"),
+    redis_url: str | None = typer.Option(None, "--redis-url", help="Redis connection URL"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
+):
+    """Submits a video processing job to the queue and persists initial state."""
+    from uuid import uuid4
+
+    settings = get_settings()
+    actual_redis_url = redis_url or settings.redis_url
+    actual_db_url = db_url or settings.database_url
+    active_job_id = job_id or f"job-{uuid4().hex[:10]}"
+
+    is_url = source.startswith(("http://", "https://"))
+    job = JobEntity(
+        id=active_job_id,
+        source_url=source if is_url else None,
+        local_source_path=None if is_url else str(Path(source).resolve()),
+        status=JobStatus.QUEUED,
+        current_stage="QUEUED",
+    )
+
+    async def _submit():
+        repo = SqliteJobRepository(db_url=actual_db_url)
+        await repo.init_db()
+        await repo.create(job)
+        await repo.close()
+
+        queue = RedisTaskQueue(redis_url=actual_redis_url)
+        await queue.enqueue_job(job_id=active_job_id, priority=priority)
+        await queue.close()
+
+    try:
+        asyncio.run(_submit())
+    except Exception as exc:
+        console.print(f"[bold red]Failed to submit job:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        Panel(
+            f"[bold green]Job successfully submitted to processing queue![/bold green]\n"
+            f"Job ID: [cyan]{active_job_id}[/cyan]\n"
+            f"Source: [white]{source}[/white]\n"
+            f"Run [bold cyan]julius worker start[/bold cyan] to process.",
+            title="Job Enqueued",
             border_style="green",
         )
     )
