@@ -1,0 +1,178 @@
+"use client";
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { API_BASE_URL } from "@/lib/api/client";
+import { Job, JobEventMessage, JobStatus } from "@/lib/api/types";
+import { jobsApi } from "@/lib/api/jobs";
+
+export type SseConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "polling"
+  | "closed";
+
+interface UseJobEventsOptions {
+  jobId: string;
+  initialJob?: Job | null;
+  enabled?: boolean;
+}
+
+export function useJobEvents({
+  jobId,
+  initialJob,
+  enabled = true,
+}: UseJobEventsOptions) {
+  const queryClient = useQueryClient();
+  const [connectionStatus, setConnectionStatus] =
+    useState<SseConnectionStatus>("connecting");
+  const [lastEvent, setLastEvent] = useState<JobEventMessage | null>(null);
+
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectAttemptsRef = useRef<number>(0);
+  const lastEventIdRef = useRef<string | null>(null);
+
+  const isTerminal = (status?: JobStatus): boolean => {
+    return status === "COMPLETED" || status === "FAILED" || status === "CANCELLED";
+  };
+
+  // Helper to update TanStack Query cache
+  const updateJobCache = useCallback(
+    (updater: (prev: Job) => Job) => {
+      queryClient.setQueryData<Job>(["job", jobId], (old) => {
+        if (!old) return old;
+        return updater(old);
+      });
+    },
+    [queryClient, jobId]
+  );
+
+  // Fallback Polling Function
+  const startPollingFallback = useCallback(() => {
+    if (pollingIntervalRef.current) return;
+    setConnectionStatus("polling");
+
+    pollingIntervalRef.current = setInterval(async () => {
+      try {
+        const freshJob = await jobsApi.getJob(jobId);
+        queryClient.setQueryData<Job>(["job", jobId], freshJob);
+        if (isTerminal(freshJob.status)) {
+          if (pollingIntervalRef.current) clearInterval(pollingIntervalRef.current);
+          setConnectionStatus("closed");
+        }
+      } catch (err) {
+        console.error("Status polling failed:", err);
+      }
+    }, 3000);
+  }, [jobId, queryClient]);
+
+  // Connect to SSE stream
+  const connectSSE = useCallback(() => {
+    if (!jobId || !enabled) return;
+
+    // Do not connect if already in terminal state
+    const currentJob = queryClient.getQueryData<Job>(["job", jobId]) || initialJob;
+    if (currentJob && isTerminal(currentJob.status)) {
+      setConnectionStatus("closed");
+      return;
+    }
+
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+
+    let streamUrl = `${API_BASE_URL}/api/v1/jobs/${jobId}/events`;
+    if (lastEventIdRef.current) {
+      streamUrl += `?last_event_id=${encodeURIComponent(lastEventIdRef.current)}`;
+    }
+
+    try {
+      const es = new EventSource(streamUrl, { withCredentials: true });
+      eventSourceRef.current = es;
+
+      es.onopen = () => {
+        setConnectionStatus("connected");
+        reconnectAttemptsRef.current = 0;
+      };
+
+      es.onmessage = (event) => {
+        try {
+          if (event.lastEventId) {
+            lastEventIdRef.current = event.lastEventId;
+          }
+
+          const parsed: JobEventMessage = JSON.parse(event.data);
+          setLastEvent(parsed);
+
+          // Reactively sync Job in React Query cache
+          updateJobCache((prev) => ({
+            ...prev,
+            status: parsed.status,
+            current_stage: parsed.current_stage || prev.current_stage,
+            stage_progress: parsed.stage_progress,
+            error_message:
+              parsed.status === "FAILED"
+                ? String(parsed.details?.error || prev.error_message || "Processing failed")
+                : prev.error_message,
+          }));
+
+          // If job reached terminal state, close stream cleanly
+          if (isTerminal(parsed.status)) {
+            es.close();
+            setConnectionStatus("closed");
+            // Invalidate queries so clip results load immediately
+            queryClient.invalidateQueries({ queryKey: ["job", jobId] });
+            queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
+            queryClient.invalidateQueries({ queryKey: ["jobs"] });
+          }
+        } catch (e) {
+          console.error("Failed to parse SSE event message:", e);
+        }
+      };
+
+      es.onerror = () => {
+        es.close();
+        eventSourceRef.current = null;
+        reconnectAttemptsRef.current += 1;
+
+        if (reconnectAttemptsRef.current > 4) {
+          // Fallback to active polling after 4 failed attempts
+          startPollingFallback();
+        } else {
+          setConnectionStatus("reconnecting");
+          const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 8000);
+          reconnectTimeoutRef.current = setTimeout(connectSSE, delay);
+        }
+      };
+    } catch {
+      startPollingFallback();
+    }
+  }, [jobId, enabled, initialJob, queryClient, updateJobCache, startPollingFallback]);
+
+  useEffect(() => {
+    connectSSE();
+
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+      }
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+      }
+    };
+  }, [connectSSE]);
+
+  return {
+    connectionStatus,
+    lastEvent,
+    reconnect: connectSSE,
+  };
+}
