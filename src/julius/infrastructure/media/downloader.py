@@ -1,0 +1,220 @@
+"""Media Downloader Infrastructure Adapter.
+
+Ingests media from local disk files or remote YouTube/web URLs using yt-dlp.
+Enforces format validation, file size limits, content hashing, and scratch isolation.
+"""
+
+import asyncio
+import hashlib
+import re
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+
+import yt_dlp
+
+from julius.core.logging import get_logger
+
+logger = get_logger("julius.media.downloader")
+
+
+class MediaIngestionError(Exception):
+    """Base exception for media acquisition failures."""
+
+
+class UnsupportedFormatError(MediaIngestionError):
+    """Raised when an ingested file has an invalid or unapproved media extension."""
+
+
+class FileSizeLimitExceededError(MediaIngestionError):
+    """Raised when media exceeds the maximum configured file size."""
+
+
+class NetworkDownloadError(MediaIngestionError):
+    """Raised when remote media download fails due to network or provider errors."""
+
+
+ALLOWED_EXTENSIONS: set[str] = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+DEFAULT_MAX_FILE_SIZE_BYTES: int = 2 * 1024 * 1024 * 1024  # 2 GiB
+DEFAULT_TIMEOUT_SECONDS: int = 300
+
+
+class MediaDownloader:
+    """Manages acquisition, validation, and scratch isolation of media sources."""
+
+    def __init__(
+        self,
+        scratch_dir: Path = Path("./temp"),
+        max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
+        timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    ):
+        self.scratch_dir = Path(scratch_dir)
+        self.max_file_size_bytes = max_file_size_bytes
+        self.timeout_seconds = timeout_seconds
+
+    def _is_url(self, source: str) -> bool:
+        """Determines if the source string represents a remote HTTP/HTTPS URL."""
+        return bool(re.match(r"^https?://", source.strip(), re.IGNORECASE))
+
+    async def compute_sha256(self, path: Path) -> str:
+        """Calculates SHA-256 fingerprint by streaming file in 64KB blocks."""
+
+        def _hash():
+            hasher = hashlib.sha256()
+            with open(path, "rb") as f:
+                while chunk := f.read(65536):
+                    hasher.update(chunk)
+            return hasher.hexdigest()
+
+        return await asyncio.to_thread(_hash)
+
+    async def ingest(
+        self,
+        source: str,
+        job_id: str,
+        progress_callback: Callable[[float], None] | None = None,
+    ) -> tuple[Path, str]:
+        """Ingests media from a local file or web URL into a unique job scratch directory.
+
+        Args:
+            source: Local filesystem path or remote media URL.
+            job_id: Unique job identifier for workspace isolation.
+            progress_callback: Optional callback receiving progress fraction (0.0 to 1.0).
+
+        Returns:
+            Tuple of (Path to isolated source media, SHA-256 fingerprint string).
+
+        Raises:
+            FileNotFoundError: If a local source does not exist.
+            UnsupportedFormatError: If format is not in approved whitelist.
+            FileSizeLimitExceededError: If file exceeds maximum size.
+            NetworkDownloadError: If remote URL fails to download.
+        """
+        job_scratch = self.scratch_dir / job_id
+        job_scratch.mkdir(parents=True, exist_ok=True)
+
+        try:
+            if self._is_url(source):
+                dest_path = await self._download_url(
+                    source, job_scratch, progress_callback
+                )
+            else:
+                dest_path = await self._ingest_local_file(
+                    source, job_scratch, progress_callback
+                )
+
+            # Compute cryptographic hash for deduplication and pipeline caching
+            sha256_hash = await self.compute_sha256(dest_path)
+            logger.info(
+                "Media ingested successfully", path=str(dest_path), sha256=sha256_hash
+            )
+            return dest_path, sha256_hash
+
+        except Exception as exc:
+            # Clean up corrupted partial assets on failure
+            logger.error(
+                "Ingestion failed, cleaning scratch directory",
+                error=str(exc),
+                job_id=job_id,
+            )
+            if job_scratch.exists():
+                shutil.rmtree(job_scratch, ignore_errors=True)
+            raise
+
+    async def _ingest_local_file(
+        self,
+        source_path_str: str,
+        job_scratch: Path,
+        progress_callback: Callable[[float], None] | None,
+    ) -> Path:
+        source_path = Path(source_path_str).resolve()
+        if not source_path.exists():
+            raise FileNotFoundError(f"Local file not found: {source_path}")
+
+        ext = source_path.suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise UnsupportedFormatError(
+                f"Unsupported media format '{ext}'. Allowed formats: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
+            )
+
+        file_size = source_path.stat().st_size
+        if file_size > self.max_file_size_bytes:
+            raise FileSizeLimitExceededError(
+                f"File size ({file_size} bytes) exceeds maximum allowed limit ({self.max_file_size_bytes} bytes)"
+            )
+
+        dest_file = job_scratch / f"source{ext}"
+
+        if progress_callback:
+            progress_callback(0.1)
+
+        # Copy file to job scratch workspace asynchronously
+        def _copy():
+            shutil.copy2(source_path, dest_file)
+
+        await asyncio.to_thread(_copy)
+
+        if progress_callback:
+            progress_callback(1.0)
+
+        return dest_file
+
+    async def _download_url(
+        self,
+        url: str,
+        job_scratch: Path,
+        progress_callback: Callable[[float], None] | None,
+    ) -> Path:
+        out_template = str(job_scratch / "source.%(ext)s")
+
+        def _progress_hook(d: dict):
+            if d.get("status") == "downloading" and progress_callback:
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                downloaded = d.get("downloaded_bytes") or 0
+                if total > 0:
+                    fraction = min(1.0, max(0.0, downloaded / total))
+                    progress_callback(fraction)
+            elif d.get("status") == "finished" and progress_callback:
+                progress_callback(1.0)
+
+        ydl_opts = {
+            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "outtmpl": out_template,
+            "max_filesize": self.max_file_size_bytes,
+            "socket_timeout": self.timeout_seconds,
+            "quiet": True,
+            "no_warnings": True,
+            "progress_hooks": [_progress_hook],
+            "merge_output_format": "mp4",
+        }
+
+        def _run_ydl():
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                filename = ydl.prepare_filename(info)
+                # If merged into mp4, update target
+                if (
+                    not Path(filename).exists()
+                    and Path(filename).with_suffix(".mp4").exists()
+                ):
+                    return Path(filename).with_suffix(".mp4")
+                return Path(filename)
+
+        try:
+            downloaded_path = await asyncio.to_thread(_run_ydl)
+        except Exception as exc:
+            raise NetworkDownloadError(
+                f"yt-dlp download failed for URL '{url}': {exc}"
+            ) from exc
+
+        # Find the actual downloaded file if filename changed
+        if not downloaded_path.exists():
+            candidates = list(job_scratch.glob("source.*"))
+            if candidates:
+                downloaded_path = candidates[0]
+            else:
+                raise NetworkDownloadError(
+                    f"Downloaded media file not found in {job_scratch}"
+                )
+
+        return downloaded_path

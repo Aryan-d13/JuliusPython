@@ -13,9 +13,19 @@ class MediaProbeResult(BaseModel):
     width: int = Field(..., gt=0, description="Horizontal frame dimension in pixels")
     height: int = Field(..., gt=0, description="Vertical frame dimension in pixels")
     fps: float = Field(..., gt=0.0, description="Video framerate in frames per second")
+    avg_fps: float | None = Field(
+        default=None, gt=0.0, description="Average framerate in frames per second"
+    )
     video_codec: str = Field(
         ..., description="Video compression codec (e.g. h264, vp9, av1)"
     )
+    pixel_format: str | None = Field(
+        default=None, description="Pixel format (e.g. yuv420p, yuv444p)"
+    )
+    container_format: str | None = Field(
+        default=None, description="Container format name (e.g. mov,mp4,m4a)"
+    )
+    file_size: int | None = Field(default=None, ge=0, description="File size in bytes")
     audio_codec: str | None = Field(
         default=None, description="Audio compression codec (e.g. aac, opus, mp3)"
     )
@@ -30,6 +40,11 @@ class MediaProbeResult(BaseModel):
     bitrate: int | None = Field(
         default=None, gt=0, description="Average media stream bitrate in bps"
     )
+
+    @property
+    def has_audio(self) -> bool:
+        """Indicates whether the media contains an active audio track."""
+        return self.audio_codec is not None and (self.audio_channels or 0) > 0
 
     @property
     def is_vertical(self) -> bool:
