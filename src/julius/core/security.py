@@ -131,3 +131,96 @@ def sanitize_diagnostics(val: Any) -> Any:
     if isinstance(val, list):
         return [sanitize_diagnostics(item) for item in val]
     return val
+
+
+# ---------------------------------------------------------------------------
+# Password Hashing & JWT Authentication Utilities
+# ---------------------------------------------------------------------------
+
+from datetime import UTC, datetime, timedelta
+import bcrypt
+import jwt
+
+
+def hash_password(plain_password: str) -> str:
+    """Hashes a plain-text password using salted bcrypt."""
+    pw_bytes = plain_password.encode("utf-8")
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(pw_bytes, salt).decode("utf-8")
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verifies a plain-text password against a salted bcrypt hash."""
+    try:
+        pw_bytes = plain_password.encode("utf-8")
+        hash_bytes = hashed_password.encode("utf-8")
+        return bcrypt.checkpw(pw_bytes, hash_bytes)
+    except Exception:
+        return False
+
+
+def create_access_token(
+    data: dict[str, Any],
+    secret_key: str,
+    algorithm: str = "HS256",
+    expires_delta: timedelta | None = None,
+) -> str:
+    """Encodes a signed JWT access token with an expiration timestamp."""
+    to_encode = data.copy()
+    now = datetime.now(UTC)
+    if expires_delta:
+        expire = now + expires_delta
+    else:
+        expire = now + timedelta(days=7)
+    to_encode.update({"iat": now, "exp": expire})
+    return jwt.encode(to_encode, secret_key, algorithm=algorithm)
+
+
+def decode_access_token(
+    token: str,
+    secret_key: str,
+    algorithms: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """Decodes and validates a signed JWT token.
+    
+    Returns payload dict if valid, or None if expired or tampered with.
+    """
+    if algorithms is None:
+        algorithms = ["HS256"]
+    try:
+        payload = jwt.decode(token, secret_key, algorithms=algorithms)
+        return payload
+    except jwt.PyJWTError as exc:
+        logger.debug("jwt_decode_failed", error=str(exc))
+        return None
+
+
+def create_action_token(
+    user_id: str,
+    secret_key: str,
+    purpose: str,
+    expires_delta: timedelta | None = None,
+) -> str:
+    """Creates a short-lived token for email verification or password reset."""
+    if expires_delta is None:
+        expires_delta = timedelta(hours=24)
+    data = {"sub": user_id, "purpose": purpose}
+    return create_access_token(data=data, secret_key=secret_key, expires_delta=expires_delta)
+
+
+def verify_action_token(
+    token: str,
+    secret_key: str,
+    expected_purpose: str,
+) -> str | None:
+    """Verifies an action token and returns the user_id if valid."""
+    payload = decode_access_token(token, secret_key)
+    if not payload:
+        return None
+    if payload.get("purpose") != expected_purpose:
+        return None
+    user_id = payload.get("sub")
+    if not isinstance(user_id, str):
+        return None
+    return user_id
+

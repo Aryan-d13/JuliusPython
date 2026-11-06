@@ -31,6 +31,27 @@ class Settings(BaseSettings):
     )
     debug: bool = Field(default=False, description="Enable verbose debug instrumentation")
 
+    # Authentication & Session Security
+    jwt_secret_key: str = Field(
+        default="julius-development-secret-key-change-in-production-min-32-bytes",
+        description="HMAC secret key used for signing session JWT tokens",
+    )
+    jwt_algorithm: str = Field(default="HS256", description="JWT signing algorithm")
+    jwt_access_token_expire_minutes: int = Field(
+        default=60 * 24 * 7,
+        description="Access token expiration window in minutes (default 7 days)",
+    )
+    session_cookie_name: str = Field(
+        default="julius_session", description="HTTP cookie name for session token"
+    )
+    session_cookie_secure: bool = Field(
+        default=False,
+        description="Enforce Secure flag on cookies (must be True in production HTTPS)",
+    )
+    session_cookie_samesite: Literal["lax", "strict", "none"] = Field(
+        default="lax", description="SameSite policy for session cookies"
+    )
+
     # API Server Configuration
     api_host: str = Field(default="0.0.0.0", description="FastAPI host bind address")
     api_port: int = Field(default=8000, description="FastAPI listen port")

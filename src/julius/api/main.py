@@ -13,7 +13,13 @@ from fastapi.responses import JSONResponse
 
 from julius import __version__
 from julius.api.middleware import RateLimiterMiddleware, RequestLoggingMiddleware
-from julius.api.routes import events_router, health_router, jobs_router, metrics_router
+from julius.api.routes import (
+    auth_router,
+    events_router,
+    health_router,
+    jobs_router,
+    metrics_router,
+)
 from julius.config.settings import Settings, get_settings
 from julius.core.logging import get_logger
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
@@ -133,6 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     # 5. Include Versioned v1 Routers
+    app.include_router(auth_router, prefix="/api/v1")
     app.include_router(jobs_router, prefix="/api/v1")
     app.include_router(events_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")

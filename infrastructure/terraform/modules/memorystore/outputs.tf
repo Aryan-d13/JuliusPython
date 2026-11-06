@@ -19,3 +19,4 @@ output "redis_url" {
   value       = "redis://default:${google_redis_instance.cache.auth_string}@${google_redis_instance.cache.host}:${google_redis_instance.cache.port}/0"
   sensitive   = true
 }
+

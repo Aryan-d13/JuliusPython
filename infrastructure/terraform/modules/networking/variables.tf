@@ -30,3 +30,4 @@ variable "connector_subnet_cidr" {
   type        = string
   default     = "10.10.16.0/28"
 }
+

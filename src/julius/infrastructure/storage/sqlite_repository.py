@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from julius.core.logging import get_logger
-from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.interfaces.repository import IJobRepository, IUserRepository
 from julius.domain.models.job import JobEntity, JobStatus
+from julius.domain.models.user import UserEntity
 
 logger = get_logger(__name__)
 
@@ -26,12 +27,30 @@ class Base(DeclarativeBase):
     """Base declarative class for persistence models."""
 
 
+class UserModel(Base):
+    """SQLAlchemy model representing a registered user account."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(sa.String(64), primary_key=True, index=True)
+    email: Mapped[str] = mapped_column(sa.String(255), unique=True, index=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    full_name: Mapped[str | None] = mapped_column(sa.String(128), nullable=True)
+    is_verified: Mapped[bool] = mapped_column(sa.Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(sa.Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+
+
 class JobModel(Base):
     """SQLAlchemy model representing a persistent video processing job record."""
 
     __tablename__ = "jobs"
 
     id: Mapped[str] = mapped_column(sa.String(64), primary_key=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(sa.String(64), index=True, nullable=True)
     source_url: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     local_source_path: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     status: Mapped[str] = mapped_column(sa.String(32), nullable=False, index=True)
@@ -117,6 +136,7 @@ class SqliteJobRepository(IJobRepository):
         """Persists a new JobEntity record transactionally."""
         model = JobModel(
             id=job.id,
+            user_id=job.user_id,
             source_url=job.source_url,
             local_source_path=job.local_source_path,
             status=job.status.value,
@@ -178,13 +198,16 @@ class SqliteJobRepository(IJobRepository):
     async def list_jobs(
         self,
         status: JobStatus | None = None,
+        user_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[JobEntity]:
-        """Lists jobs with optional status filter, ordered newest first."""
+        """Lists jobs with optional status and user filter, ordered newest first."""
         query = sa.select(JobModel).order_by(JobModel.created_at.desc())
         if status is not None:
             query = query.where(JobModel.status == status.value)
+        if user_id is not None:
+            query = query.where(JobModel.user_id == user_id)
         query = query.limit(limit).offset(offset)
 
         async with self._session_factory() as session:
@@ -201,11 +224,17 @@ class SqliteJobRepository(IJobRepository):
             await session.delete(model)
             return True
 
-    async def count_jobs(self, status: JobStatus | None = None) -> int:
-        """Counts jobs with optional status filter."""
+    async def count_jobs(
+        self,
+        status: JobStatus | None = None,
+        user_id: str | None = None,
+    ) -> int:
+        """Counts jobs with optional status and user filter."""
         query = sa.select(sa.func.count(JobModel.id))
         if status is not None:
             query = query.where(JobModel.status == status.value)
+        if user_id is not None:
+            query = query.where(JobModel.user_id == user_id)
 
         async with self._session_factory() as session:
             result = await session.execute(query)
@@ -219,6 +248,7 @@ class SqliteJobRepository(IJobRepository):
     def _to_entity(model: JobModel) -> JobEntity:
         return JobEntity(
             id=model.id,
+            user_id=model.user_id,
             source_url=model.source_url,
             local_source_path=model.local_source_path,
             status=JobStatus(model.status),
@@ -237,4 +267,119 @@ class SqliteJobRepository(IJobRepository):
             created_at=_ensure_utc(model.created_at) or datetime.now(UTC),
             updated_at=_ensure_utc(model.updated_at) or datetime.now(UTC),
             completed_at=_ensure_utc(model.completed_at),
+        )
+
+
+class SqliteUserRepository(IUserRepository):
+    """Asynchronous SQLAlchemy 2.0 implementation of IUserRepository."""
+
+    def __init__(
+        self,
+        db_url: str = "sqlite+aiosqlite:///julius.db",
+        engine: AsyncEngine | None = None,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
+    ) -> None:
+        if engine is not None:
+            self._engine = engine
+        elif ":memory:" in db_url:
+            from sqlalchemy.pool import StaticPool
+
+            self._engine = create_async_engine(
+                db_url,
+                echo=False,
+                poolclass=StaticPool,
+                connect_args={"check_same_thread": False, "timeout": 30.0},
+            )
+        else:
+            connect_args: dict[str, Any] = {}
+            if "sqlite" in db_url:
+                connect_args = {"timeout": 30.0, "check_same_thread": False}
+            self._engine = create_async_engine(db_url, echo=False, connect_args=connect_args)
+
+        if session_factory is not None:
+            self._session_factory = session_factory
+        else:
+            self._session_factory = async_sessionmaker(
+                self._engine,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+
+    async def init_db(self) -> None:
+        """Creates table schemas if they do not exist."""
+        async with self._engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            if "sqlite" in str(self._engine.url):
+                await conn.execute(sa.text("PRAGMA journal_mode=WAL;"))
+                await conn.execute(sa.text("PRAGMA synchronous=NORMAL;"))
+                await conn.execute(sa.text("PRAGMA busy_timeout=30000;"))
+
+    async def create(self, user: UserEntity) -> UserEntity:
+        """Persists a new UserEntity record."""
+        model = UserModel(
+            id=user.id,
+            email=user.email.lower().strip(),
+            hashed_password=user.hashed_password,
+            full_name=user.full_name,
+            is_verified=user.is_verified,
+            is_active=user.is_active,
+            created_at=user.created_at,
+            updated_at=user.updated_at,
+        )
+        async with self._session_factory() as session, session.begin():
+            session.add(model)
+        logger.debug("user_created_in_db", user_id=user.id, email=user.email)
+        return user
+
+    async def get_by_id(self, user_id: str) -> UserEntity | None:
+        """Retrieves a UserEntity by unique ID."""
+        async with self._session_factory() as session:
+            model = await session.get(UserModel, user_id)
+            if model is None:
+                return None
+            return self._to_entity(model)
+
+    async def get_by_email(self, email: str) -> UserEntity | None:
+        """Retrieves a UserEntity by unique email address (case-insensitive)."""
+        clean_email = email.strip().lower()
+        query = sa.select(UserModel).where(sa.func.lower(UserModel.email) == clean_email)
+        async with self._session_factory() as session:
+            result = await session.execute(query)
+            model = result.scalar_one_or_none()
+            if model is None:
+                return None
+            return self._to_entity(model)
+
+    async def update(self, user: UserEntity) -> UserEntity:
+        """Updates an existing UserEntity record."""
+        async with self._session_factory() as session, session.begin():
+            model = await session.get(UserModel, user.id)
+            if model is None:
+                raise KeyError(f"User with id {user.id} not found in database")
+
+            model.email = user.email.lower().strip()
+            model.hashed_password = user.hashed_password
+            model.full_name = user.full_name
+            model.is_verified = user.is_verified
+            model.is_active = user.is_active
+            model.updated_at = user.updated_at
+
+        logger.debug("user_updated_in_db", user_id=user.id, email=user.email)
+        return user
+
+    async def close(self) -> None:
+        """Disposes the underlying database engine connections."""
+        await self._engine.dispose()
+
+    @staticmethod
+    def _to_entity(model: UserModel) -> UserEntity:
+        return UserEntity(
+            id=model.id,
+            email=model.email,
+            hashed_password=model.hashed_password,
+            full_name=model.full_name,
+            is_verified=model.is_verified,
+            is_active=model.is_active,
+            created_at=_ensure_utc(model.created_at) or datetime.now(UTC),
+            updated_at=_ensure_utc(model.updated_at) or datetime.now(UTC),
         )

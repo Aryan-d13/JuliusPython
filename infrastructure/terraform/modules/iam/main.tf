@@ -47,3 +47,4 @@ resource "google_project_iam_member" "worker_roles" {
   role    = each.key
   member  = "serviceAccount:${google_service_account.worker_sa.email}"
 }
+

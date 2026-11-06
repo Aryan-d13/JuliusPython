@@ -1,11 +1,12 @@
-"""Job Repository Interface Port.
+"""Repository Interface Ports for Jobs and Users.
 
-Declares contract for persisting and querying JobEntity aggregate roots.
+Declares contracts for persisting and querying JobEntity and UserEntity aggregate roots.
 """
 
 from abc import ABC, abstractmethod
 
 from julius.domain.models.job import JobEntity, JobStatus
+from julius.domain.models.user import UserEntity
 
 
 class IJobRepository(ABC):
@@ -27,7 +28,37 @@ class IJobRepository(ABC):
     async def list_jobs(
         self,
         status: JobStatus | None = None,
+        user_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[JobEntity]:
-        """Lists jobs with optional filtering by execution status."""
+        """Lists jobs with optional filtering by execution status and user ID."""
+
+    @abstractmethod
+    async def count_jobs(
+        self,
+        status: JobStatus | None = None,
+        user_id: str | None = None,
+    ) -> int:
+        """Counts jobs with optional status and user ID filters."""
+
+
+class IUserRepository(ABC):
+    """Abstract port for durable User entity persistence."""
+
+    @abstractmethod
+    async def create(self, user: UserEntity) -> UserEntity:
+        """Persists a new UserEntity record."""
+
+    @abstractmethod
+    async def get_by_id(self, user_id: str) -> UserEntity | None:
+        """Retrieves a UserEntity by its unique identifier."""
+
+    @abstractmethod
+    async def get_by_email(self, email: str) -> UserEntity | None:
+        """Retrieves a UserEntity by its unique email address."""
+
+    @abstractmethod
+    async def update(self, user: UserEntity) -> UserEntity:
+        """Updates an existing UserEntity record."""
+

@@ -22,3 +22,4 @@ output "rendered_bucket" {
   description = "GCS bucket name for final vertical video clips."
   value       = module.storage.rendered_bucket_name
 }
+

@@ -27,3 +27,4 @@ output "rendered_bucket_url" {
   description = "The gs:// URI of the rendered clips bucket."
   value       = google_storage_bucket.rendered.url
 }
+

@@ -20,6 +20,7 @@ class JobResponse(BaseModel):
     """Detailed job status and progress response."""
 
     id: str = Field(..., description="Unique job identifier")
+    user_id: str | None = Field(default=None, description="Owner user ID")
     status: str = Field(..., description="Current lifecycle status")
     current_stage: str | None = Field(
         default=None, description="Current execution stage description"
@@ -53,6 +54,7 @@ class JobResponse(BaseModel):
     def from_entity(cls, job: JobEntity) -> "JobResponse":
         return cls(
             id=job.id,
+            user_id=job.user_id,
             status=job.status.value,
             current_stage=job.current_stage,
             stage_progress=job.stage_progress,

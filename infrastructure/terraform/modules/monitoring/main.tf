@@ -133,3 +133,4 @@ resource "google_monitoring_alert_policy" "db_high_cpu" {
     mime_type = "text/markdown"
   }
 }
+

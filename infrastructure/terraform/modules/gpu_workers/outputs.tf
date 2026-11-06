@@ -12,3 +12,4 @@ output "instance_group" {
   description = "The URL of the instance group managed by the MIG."
   value       = google_compute_region_instance_group_manager.gpu_mig.instance_group
 }
+

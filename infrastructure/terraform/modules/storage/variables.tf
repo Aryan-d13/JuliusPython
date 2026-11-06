@@ -24,3 +24,4 @@ variable "rendered_nearline_transition_days" {
   type        = number
   default     = 30
 }
+

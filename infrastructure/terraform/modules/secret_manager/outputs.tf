@@ -23,3 +23,4 @@ output "api_auth_key_secret_id" {
   description = "The secret ID for the internal API key."
   value       = google_secret_manager_secret.api_auth_key.secret_id
 }
+

@@ -27,3 +27,4 @@ output "network_connection" {
   description = "The Private Services Access peering connection (dependency for Cloud SQL and Memorystore)."
   value       = google_service_networking_connection.private_vpc_connection.id
 }
+

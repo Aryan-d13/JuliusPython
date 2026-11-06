@@ -15,3 +15,4 @@ worker_container_image = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/julius-
 # Production Compute Specifications
 gpu_type     = "nvidia-l4"     # Modern 24GB Ada Lovelace GPU
 machine_type = "g2-standard-8" # 8 vCPU, 32GB RAM
+

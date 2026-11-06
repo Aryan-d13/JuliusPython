@@ -22,3 +22,4 @@ output "database_user" {
   description = "The application database username."
   value       = google_sql_user.julius_user.name
 }
+

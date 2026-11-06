@@ -9,6 +9,7 @@ from julius.domain.models.transcript import (
     TranscriptSegment,
     WordTiming,
 )
+from julius.domain.models.user import UserEntity
 
 __all__ = [
     "ClipCandidate",
@@ -20,5 +21,6 @@ __all__ = [
     "SubtitleStyle",
     "TranscriptEntity",
     "TranscriptSegment",
+    "UserEntity",
     "WordTiming",
 ]

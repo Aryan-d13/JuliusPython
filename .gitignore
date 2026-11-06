@@ -48,6 +48,15 @@ env/
 temp/
 tmp/
 scratch/
+dump.rdb
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend build artifacts
+frontend/node_modules/
+frontend/.next/
+frontend/out/
 data/
 logs/
 *.log

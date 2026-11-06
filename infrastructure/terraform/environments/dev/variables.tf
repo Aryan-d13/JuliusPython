@@ -44,3 +44,4 @@ variable "machine_type" {
   type        = string
   default     = "g2-standard-4"
 }
+

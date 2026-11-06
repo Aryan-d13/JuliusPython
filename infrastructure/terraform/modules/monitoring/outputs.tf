@@ -12,3 +12,4 @@ output "db_alert_policy_id" {
   description = "The ID of the Cloud SQL CPU alert policy."
   value       = google_monitoring_alert_policy.db_high_cpu.id
 }
+

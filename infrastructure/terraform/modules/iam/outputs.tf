@@ -17,3 +17,4 @@ output "worker_service_account_id" {
   description = "The fully qualified ID of the Julius GPU worker service account."
   value       = google_service_account.worker_sa.id
 }
+

@@ -17,3 +17,4 @@ variable "worker_service_account_email" {
   description = "Email of the Julius Worker service account to grant secret access."
   type        = string
 }
+

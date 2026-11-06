@@ -17,3 +17,4 @@ variable "cloud_sql_instance_name" {
   description = "Name of the Cloud SQL PostgreSQL instance to monitor."
   type        = string
 }
+

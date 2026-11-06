@@ -21,3 +21,4 @@ provider "google-beta" {
     environment = var.environment
   }
 }
+

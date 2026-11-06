@@ -102,3 +102,4 @@ resource "google_storage_bucket" "rendered" {
     environment = var.environment
   }
 }
+

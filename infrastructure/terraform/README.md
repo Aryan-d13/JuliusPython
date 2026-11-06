@@ -185,3 +185,4 @@ Before deploying this infrastructure to GCP, the following information must be p
 2. **Quota Verification:** Verify Compute Engine GPU quota in `asia-south1` (Mumbai) for `NVIDIA L4` (`GPUS_ALL_REGIONS` or `NVIDIA_L4_GPUS`).
 3. **Domain Name (Optional):** Custom domain name if mapping a custom domain to Cloud Run via Cloud Load Balancing.
 4. **Third-Party API Keys:** Live Google Gemini API Key and/or OpenAI API Key to populate Secret Manager.
+

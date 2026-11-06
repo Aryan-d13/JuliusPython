@@ -8,3 +8,4 @@ terraform {
     prefix = "julius/environments/ENVIRONMENT_NAME" # e.g. dev, staging, or production
   }
 }
+

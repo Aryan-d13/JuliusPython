@@ -12,3 +12,4 @@ output "service_id" {
   description = "The fully qualified Cloud Run service ID."
   value       = google_cloud_run_v2_service.api.id
 }
+

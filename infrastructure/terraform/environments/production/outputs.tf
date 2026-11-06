@@ -37,3 +37,4 @@ output "monitoring_dashboard_id" {
   description = "Cloud Monitoring dashboard ID for platform telemetry."
   value       = module.monitoring.dashboard_id
 }
+

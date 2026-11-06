@@ -123,3 +123,4 @@ variable "openai_api_key_secret_id" {
   description = "Secret Manager secret ID for OpenAI API key."
   type        = string
 }
+

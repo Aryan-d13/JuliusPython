@@ -26,3 +26,4 @@ resource "google_redis_instance" "cache" {
 
   depends_on = [var.network_connection]
 }
+

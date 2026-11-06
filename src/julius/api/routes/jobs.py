@@ -17,7 +17,12 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 
-from julius.api.dependencies import get_queue, get_repository, verify_api_key
+from julius.api.dependencies import (
+    get_current_user_optional,
+    get_queue,
+    get_repository,
+    verify_api_key,
+)
 from julius.api.routes.events import get_event_service
 from julius.api.schemas.jobs import (
     JobListResponse,
@@ -31,8 +36,18 @@ from julius.core.security import SSRFProtectionError, validate_remote_url
 from julius.domain.interfaces.queue import ITaskQueue
 from julius.domain.interfaces.repository import IJobRepository
 from julius.domain.models.job import JobEntity, JobStatus
+from julius.domain.models.user import UserEntity
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
+
+
+def _check_job_access(job: JobEntity, current_user: UserEntity | None) -> None:
+    """Verifies that the requesting user owns the job or has administrative access."""
+    if current_user is not None and job.user_id is not None and job.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "NOT_FOUND", "message": f"Job {job.id} not found."}},
+        )
 
 
 def get_upload_service(request: Request) -> VideoUploadService:
@@ -53,9 +68,11 @@ async def submit_job(
     upload_service: Annotated[VideoUploadService, Depends(get_upload_service)],
     _auth: Annotated[bool, Depends(verify_api_key)],
     event_service: Annotated[EventService, Depends(get_event_service)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResponse:
     """Submits a new video processing job from a remote URL or direct file upload."""
     content_type = request.headers.get("content-type", "").lower()
+    owner_id = current_user.id if current_user else None
 
     if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
         form = await request.form()
@@ -71,6 +88,7 @@ async def submit_job(
             )
             job = JobEntity(
                 id=job_id,
+                user_id=owner_id,
                 local_source_path=str(local_path),
                 status=JobStatus.QUEUED,
                 current_stage="QUEUED",
@@ -88,6 +106,7 @@ async def submit_job(
             job_id = str(custom_id) if custom_id else f"job-{uuid4().hex[:12]}"
             job = JobEntity(
                 id=job_id,
+                user_id=owner_id,
                 source_url=valid_url,
                 status=JobStatus.QUEUED,
                 current_stage="QUEUED",
@@ -127,6 +146,7 @@ async def submit_job(
         priority = payload.priority
         job = JobEntity(
             id=job_id,
+            user_id=owner_id,
             source_url=valid_url,
             status=JobStatus.QUEUED,
             current_stage="QUEUED",
@@ -161,6 +181,7 @@ async def upload_job(
     event_service: Annotated[EventService, Depends(get_event_service)],
     custom_job_id: Annotated[str | None, Form()] = None,
     priority: Annotated[int, Form()] = 0,
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResponse:
     """Streams a video file upload to disk, records a new job entity, and dispatches to queue."""
     job_id, local_path = await upload_service.save_upload_stream(
@@ -169,6 +190,7 @@ async def upload_job(
     )
     job = JobEntity(
         id=job_id,
+        user_id=current_user.id if current_user else None,
         local_source_path=str(local_path),
         status=JobStatus.QUEUED,
         current_stage="QUEUED",
@@ -198,6 +220,7 @@ async def list_jobs(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=200, description="Page limit")] = 50,
     offset: Annotated[int, Query(ge=0, description="Page offset")] = 0,
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobListResponse:
     """Retrieves paginated video processing jobs with optional status filter."""
     parsed_status: JobStatus | None = None
@@ -215,8 +238,9 @@ async def list_jobs(
                 },
             )
 
-    jobs = await repo.list_jobs(status=parsed_status, limit=limit, offset=offset)
-    total_count = await repo.count_jobs(status=parsed_status)
+    user_id = current_user.id if current_user else None
+    jobs = await repo.list_jobs(status=parsed_status, user_id=user_id, limit=limit, offset=offset)
+    total_count = await repo.count_jobs(status=parsed_status, user_id=user_id)
 
     return JobListResponse(
         items=[JobResponse.from_entity(j) for j in jobs],
@@ -235,6 +259,7 @@ async def get_job(
     job_id: str,
     repo: Annotated[IJobRepository, Depends(get_repository)],
     _auth: Annotated[bool, Depends(verify_api_key)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResponse:
     """Retrieves metadata, stage progress, and error details for a specific job."""
     job = await repo.get_by_id(job_id)
@@ -243,6 +268,7 @@ async def get_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
         )
+    _check_job_access(job, current_user)
     return JobResponse.from_entity(job)
 
 
@@ -256,6 +282,7 @@ async def cancel_job(
     repo: Annotated[IJobRepository, Depends(get_repository)],
     _auth: Annotated[bool, Depends(verify_api_key)],
     event_service: Annotated[EventService, Depends(get_event_service)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResponse:
     """Signals cancellation to active or queued pipeline job."""
     job = await repo.get_by_id(job_id)
@@ -264,6 +291,7 @@ async def cancel_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
         )
+    _check_job_access(job, current_user)
 
     if job.status.is_terminal:
         raise HTTPException(
@@ -298,6 +326,7 @@ async def retry_job(
     queue: Annotated[ITaskQueue, Depends(get_queue)],
     _auth: Annotated[bool, Depends(verify_api_key)],
     event_service: Annotated[EventService, Depends(get_event_service)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResponse:
     """Resets a failed job to QUEUED state and re-enqueues into the background processing stream."""
     job = await repo.get_by_id(job_id)
@@ -306,6 +335,7 @@ async def retry_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
         )
+    _check_job_access(job, current_user)
 
     try:
         job.reset_for_retry()
@@ -335,6 +365,7 @@ async def get_job_results(
     job_id: str,
     repo: Annotated[IJobRepository, Depends(get_repository)],
     _auth: Annotated[bool, Depends(verify_api_key)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResultsResponse:
     """Retrieves candidates, virality rankings, and output MP4 files for a completed job."""
     job = await repo.get_by_id(job_id)
@@ -343,6 +374,7 @@ async def get_job_results(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
         )
+    _check_job_access(job, current_user)
 
     return JobResultsResponse(
         job_id=job.id,
@@ -362,11 +394,13 @@ async def stream_clip_video(
     clip_id: str,
     repo: Annotated[IJobRepository, Depends(get_repository)],
     _auth: Annotated[bool, Depends(verify_api_key)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> FileResponse:
     """Streams the rendered MP4 video file for browser playback or download."""
     job = await repo.get_by_id(job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    _check_job_access(job, current_user)
 
     target_video: str | None = None
     for clip in job.rendered_clips:
@@ -401,11 +435,13 @@ async def stream_clip_thumbnail(
     clip_id: str,
     repo: Annotated[IJobRepository, Depends(get_repository)],
     _auth: Annotated[bool, Depends(verify_api_key)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> FileResponse:
     """Retrieves the WebP thumbnail cover image for a rendered clip."""
     job = await repo.get_by_id(job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    _check_job_access(job, current_user)
 
     target_thumb: str | None = None
     for clip in job.rendered_clips:
@@ -423,6 +459,12 @@ async def stream_clip_thumbnail(
                 }
             },
         )
+
+    return FileResponse(
+        path=target_thumb,
+        media_type="image/webp",
+        filename=f"{clip_id}.webp",
+    )
 
     return FileResponse(
         path=target_thumb,

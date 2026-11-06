@@ -16,3 +16,4 @@ worker_container_image = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/julius-
 use_spot_instances = true            # 60-70% cost savings for dev GPU workloads
 gpu_type           = "nvidia-l4"     # Modern 24GB GPU or "nvidia-tesla-t4"
 machine_type       = "g2-standard-4" # 4 vCPU, 16GB RAM
+
