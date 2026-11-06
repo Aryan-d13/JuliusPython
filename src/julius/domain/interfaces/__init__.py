@@ -1,0 +1,17 @@
+"""Domain interfaces package for Julius Ports & Adapters architecture."""
+
+from julius.domain.interfaces.analyzer import ISemanticAnalyzer
+from julius.domain.interfaces.queue import ITaskQueue
+from julius.domain.interfaces.renderer import IRenderEngine
+from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.interfaces.storage import IStorageService
+from julius.domain.interfaces.transcriber import ITranscriptionService
+
+__all__ = [
+    "IJobRepository",
+    "IRenderEngine",
+    "ISemanticAnalyzer",
+    "IStorageService",
+    "ITaskQueue",
+    "ITranscriptionService",
+]
