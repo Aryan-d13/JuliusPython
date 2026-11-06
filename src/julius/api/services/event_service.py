@@ -86,9 +86,22 @@ class EventService:
         stage_progress: float = 0.0,
         data: dict[str, Any] | None = None,
     ) -> None:
-        """Publishes an event message to the job's dedicated Redis Pub/Sub channel."""
+        """Publishes an event message to the job's Redis Pub/Sub channel and persistent Stream."""
         channel = f"julius:events:{job_id}"
+        stream_key = f"julius:events:stream:{job_id}"
+        counter_key = f"julius:events:counter:{job_id}"
+
+        client = self._get_redis()
+
+        # Atomic monotonic event counter per job
+        try:
+            event_id = await client.incr(counter_key)
+            await client.expire(counter_key, 86400)
+        except Exception:  # noqa: BLE001
+            event_id = int(time.time() * 1000)
+
         payload = {
+            "id": event_id,
             "job_id": job_id,
             "event_type": event_type,
             "status": status,
@@ -97,10 +110,23 @@ class EventService:
             "timestamp": datetime.now(UTC).isoformat(),
             "data": sanitize_diagnostics(data),
         }
-        client = self._get_redis()
-        await client.publish(channel, json.dumps(payload))
+        serialized = json.dumps(payload)
+
+        # 1. Append to persistent Redis stream for replay on reconnect
+        try:
+            await client.xadd(stream_key, {"payload": serialized, "id": str(event_id)}, maxlen=1000)
+            await client.expire(stream_key, 86400)
+        except Exception as stream_err:  # noqa: BLE001
+            logger.debug("event_stream_xadd_error", error=str(stream_err))
+
+        # 2. Broadcast to live Pub/Sub subscribers
+        await client.publish(channel, serialized)
         logger.debug(
-            "event_published_to_redis", channel=channel, event_type=event_type, status=status
+            "event_published_to_redis",
+            channel=channel,
+            event_type=event_type,
+            status=status,
+            event_id=event_id,
         )
 
     async def subscribe_sse_stream(
@@ -127,6 +153,7 @@ class EventService:
 
         # Step 2: Subscribe to Redis Pub/Sub before yielding snapshot if not terminal
         pubsub = None
+        client = None
         if not job.status.is_terminal:
             client = self._get_redis()
             pubsub = client.pubsub()
@@ -160,6 +187,30 @@ class EventService:
             )
             return
 
+        # Step 2.5: Replay missed events from persistent Redis stream if reconnecting
+        seen_event_ids: set[int] = set()
+        if last_event_id is not None and client is not None:
+            stream_key = f"julius:events:stream:{job_id}"
+            try:
+                past_events = await client.xrange(stream_key, min="-", max="+")
+                for _entry_id, entry_fields in past_events:
+                    payload_raw = entry_fields.get("payload")
+                    stored_id = entry_fields.get("id")
+                    if payload_raw and stored_id and stored_id.isdigit():
+                        int_id = int(stored_id)
+                        if int_id > int(last_event_id):
+                            seen_event_ids.add(int_id)
+                            parsed = json.loads(payload_raw)
+                            event_type = parsed.get("event_type", "MESSAGE")
+                            event_counter += 1
+                            yield (
+                                f"id: {event_counter}\n"
+                                f"event: {event_type}\n"
+                                f"data: {json.dumps(parsed)}\n\n"
+                            )
+            except Exception as stream_read_err:  # noqa: BLE001
+                logger.debug("stream_replay_error", error=str(stream_read_err))
+
         last_heartbeat = time.time()
 
         try:
@@ -176,6 +227,14 @@ class EventService:
                         try:
                             parsed = json.loads(raw_data)
                             event_type = parsed.get("event_type", "MESSAGE")
+                            parsed_id = parsed.get("id")
+                            if parsed_id and str(parsed_id).isdigit():
+                                int_id = int(parsed_id)
+                                if int_id in seen_event_ids:
+                                    # Already replayed from persistent stream, skip duplicate
+                                    continue
+                                seen_event_ids.add(int_id)
+
                             event_counter += 1
                             yield (
                                 f"id: {event_counter}\n"

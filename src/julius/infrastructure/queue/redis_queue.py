@@ -26,6 +26,15 @@ else
 end
 """
 
+# Lua script for atomic lease renewal: only the worker that owns the lease can extend its TTL.
+RENEW_LEASE_SCRIPT = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("expire", KEYS[1], ARGV[2])
+else
+    return 0
+end
+"""
+
 
 class RedisTaskQueue(ITaskQueue):
     """Production Redis Streams implementation of ITaskQueue with Consumer Groups."""
@@ -54,6 +63,7 @@ class RedisTaskQueue(ITaskQueue):
             )
 
         self._release_script = self._client.register_script(RELEASE_LEASE_SCRIPT)
+        self._renew_script = self._client.register_script(RENEW_LEASE_SCRIPT)
 
     async def ensure_group_exists(self) -> None:
         """Idempotently creates the Redis Stream and Consumer Group if not already present."""
@@ -331,6 +341,12 @@ class RedisTaskQueue(ITaskQueue):
         """Releases a distributed lease lock atomically if owned by this consumer."""
         lock_key = f"julius:lease:{resource_key}"
         res = await self._release_script(keys=[lock_key], args=[self.consumer_name])
+        return bool(res)
+
+    async def renew_lease(self, resource_key: str, ttl_seconds: int = 180) -> bool:
+        """Renews an existing distributed lease lock atomically if owned by this consumer."""
+        lock_key = f"julius:lease:{resource_key}"
+        res = await self._renew_script(keys=[lock_key], args=[self.consumer_name, ttl_seconds])
         return bool(res)
 
     async def record_heartbeat(self, ttl_seconds: int = 30) -> None:

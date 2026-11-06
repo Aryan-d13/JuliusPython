@@ -39,6 +39,7 @@ class MediaProbe:
 
         logger.debug("Executing ffprobe probe", path=str(resolved_path))
 
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -50,12 +51,18 @@ class MediaProbe:
                 proc.communicate(),
                 timeout=self.timeout_seconds,
             )
-        except TimeoutError as exc:
-            if proc:
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if proc is not None:
                 try:
                     proc.kill()
                 except ProcessLookupError:
                     pass
+                try:
+                    await proc.wait()
+                except Exception as wait_err:  # noqa: BLE001
+                    logger.debug("probe_cleanup_wait_error", error=str(wait_err))
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             logger.error("ffprobe timed out", timeout=self.timeout_seconds, path=str(resolved_path))
             raise TimeoutError(
                 f"ffprobe timed out after {self.timeout_seconds}s for {resolved_path}"

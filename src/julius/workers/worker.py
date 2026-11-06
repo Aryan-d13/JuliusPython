@@ -110,6 +110,23 @@ class JobWorker:
             log.warning("could_not_acquire_job_lease_skipping")
             return False
 
+        heartbeat_task: asyncio.Task[None] | None = None
+
+        async def _lease_heartbeat_loop():
+            while True:
+                try:
+                    await asyncio.sleep(60)
+                    if hasattr(self.queue, "renew_lease"):
+                        renewed = await self.queue.renew_lease(lease_key, ttl_seconds=600)
+                        if not renewed:
+                            log.warning("lease_renewal_lost", lease_key=lease_key)
+                except asyncio.CancelledError:
+                    break
+                except Exception as hb_err:  # noqa: BLE001
+                    log.debug("lease_heartbeat_error", error=str(hb_err))
+
+        heartbeat_task = asyncio.create_task(_lease_heartbeat_loop())
+
         scratch_dir = self.settings.temp_dir / f"job_{job_id}"
         scratch_dir.mkdir(parents=True, exist_ok=True)
 
@@ -118,20 +135,17 @@ class JobWorker:
             if job is None:
                 log.warning("job_not_found_in_repository_dropping")
                 await self.queue.ack_job(msg_id)
-                await self.queue.release_lease(lease_key)
                 return True
 
             if job.status.is_terminal:
                 log.info("job_already_terminal_skipping", status=job.status.value)
                 await self.queue.ack_job(msg_id)
-                await self.queue.release_lease(lease_key)
                 return True
 
             if job.cancellation_requested:
                 job.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
                 await self.repository.update(job)
                 await self.queue.ack_job(msg_id)
-                await self.queue.release_lease(lease_key)
                 return True
 
             # Execute pipeline
@@ -176,6 +190,12 @@ class JobWorker:
             )
 
         finally:
+            if heartbeat_task and not heartbeat_task.done():
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
             await self.queue.release_lease(lease_key)
             if self.cleanup_scratch and scratch_dir.exists():
                 try:

@@ -14,6 +14,7 @@ from pathlib import Path
 import yt_dlp
 
 from julius.core.logging import get_logger
+from julius.core.security import SSRFProtectionError, validate_remote_url
 
 logger = get_logger("julius.media.downloader")
 
@@ -159,6 +160,12 @@ class MediaDownloader:
         job_scratch: Path,
         progress_callback: Callable[[float], None] | None,
     ) -> Path:
+        # Validate URL against SSRF policy
+        try:
+            validate_remote_url(url, allow_private=False)
+        except SSRFProtectionError as ssrf_err:
+            raise NetworkDownloadError(f"URL rejected by security policy: {ssrf_err}") from ssrf_err
+
         out_template = str(job_scratch / "source.%(ext)s")
 
         def _progress_hook(d: dict):

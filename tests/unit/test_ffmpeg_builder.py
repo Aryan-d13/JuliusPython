@@ -86,4 +86,23 @@ def test_builder_720p_resolution():
 
     filtergraph, _ = builder.build_filtergraph(plan=plan, subtitle_path=None)
     assert "scale=720:1280" in filtergraph
-    assert "scale=720:-2" in filtergraph
+    assert "force_original_aspect_ratio=decrease" in filtergraph
+
+
+def test_builder_aspect_ratio_robustness():
+    builder = FFmpegFiltergraphBuilder()
+    # Test that vertical and non-standard ratios generate valid even-dimension scaling
+    plan = RenderPlan(
+        clip_id="clip-aspect",
+        source_video_path="source.mp4",
+        output_video_path="out.mp4",
+        start_time=0.0,
+        end_time=10.0,
+        layout=LayoutMode.BLURRED_BACKGROUND,
+        target_width=1080,
+        target_height=1920,
+    )
+    filtergraph, _ = builder.build_filtergraph(plan=plan, subtitle_path=None)
+    assert "scale=trunc(iw/2)*2:trunc(ih/2)*2" in filtergraph
+    assert "force_original_aspect_ratio=decrease" in filtergraph
+    assert "force_original_aspect_ratio=increase" in filtergraph

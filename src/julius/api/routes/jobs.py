@@ -27,6 +27,7 @@ from julius.api.schemas.jobs import (
 )
 from julius.api.services.event_service import EventService
 from julius.api.services.upload_service import VideoUploadService
+from julius.core.security import SSRFProtectionError, validate_remote_url
 from julius.domain.interfaces.queue import ITaskQueue
 from julius.domain.interfaces.repository import IJobRepository
 from julius.domain.models.job import JobEntity, JobStatus
@@ -75,10 +76,19 @@ async def submit_job(
                 current_stage="QUEUED",
             )
         elif source_url:
+            settings = getattr(request.app.state, "settings", None)
+            allow_private = settings.allow_private_urls if settings else False
+            try:
+                valid_url = validate_remote_url(str(source_url), allow_private=allow_private)
+            except SSRFProtectionError as err:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={"error": {"code": "SSRF_VIOLATION", "message": str(err)}},
+                ) from err
             job_id = str(custom_id) if custom_id else f"job-{uuid4().hex[:12]}"
             job = JobEntity(
                 id=job_id,
-                source_url=str(source_url),
+                source_url=valid_url,
                 status=JobStatus.QUEUED,
                 current_stage="QUEUED",
             )
@@ -103,11 +113,21 @@ async def submit_job(
                 detail={"error": {"code": "INVALID_JSON", "message": str(exc)}},
             ) from exc
 
+        settings = getattr(request.app.state, "settings", None)
+        allow_private = settings.allow_private_urls if settings else False
+        try:
+            valid_url = validate_remote_url(payload.source_url, allow_private=allow_private)
+        except SSRFProtectionError as err:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": {"code": "SSRF_VIOLATION", "message": str(err)}},
+            ) from err
+
         job_id = payload.custom_job_id or f"job-{uuid4().hex[:12]}"
         priority = payload.priority
         job = JobEntity(
             id=job_id,
-            source_url=payload.source_url,
+            source_url=valid_url,
             status=JobStatus.QUEUED,
             current_stage="QUEUED",
         )

@@ -58,6 +58,10 @@ class Settings(BaseSettings):
         default_factory=lambda: [".mp4", ".mov", ".mkv", ".webm"],
         description="Whitelisted file extensions for direct video upload",
     )
+    allow_private_urls: bool = Field(
+        default=False,
+        description="Allow downloads from private/internal network addresses (use only for testing)",
+    )
 
     # Metadata & Queue Services
     database_url: str = Field(

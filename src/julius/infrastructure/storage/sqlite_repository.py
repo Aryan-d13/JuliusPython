@@ -86,10 +86,13 @@ class SqliteJobRepository(IJobRepository):
                 db_url,
                 echo=False,
                 poolclass=StaticPool,
-                connect_args={"check_same_thread": False},
+                connect_args={"check_same_thread": False, "timeout": 30.0},
             )
         else:
-            self._engine = create_async_engine(db_url, echo=False)
+            connect_args: dict[str, Any] = {}
+            if "sqlite" in db_url:
+                connect_args = {"timeout": 30.0, "check_same_thread": False}
+            self._engine = create_async_engine(db_url, echo=False, connect_args=connect_args)
 
         if session_factory is not None:
             self._session_factory = session_factory
@@ -101,10 +104,14 @@ class SqliteJobRepository(IJobRepository):
             )
 
     async def init_db(self) -> None:
-        """Creates table schemas if they do not exist."""
+        """Creates table schemas if they do not exist and enables WAL mode on SQLite."""
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        logger.info("sqlite_repository_initialized", status="tables_created")
+            if "sqlite" in str(self._engine.url):
+                await conn.execute(sa.text("PRAGMA journal_mode=WAL;"))
+                await conn.execute(sa.text("PRAGMA synchronous=NORMAL;"))
+                await conn.execute(sa.text("PRAGMA busy_timeout=30000;"))
+        logger.info("sqlite_repository_initialized", status="tables_created_and_wal_enabled")
 
     async def create(self, job: JobEntity) -> JobEntity:
         """Persists a new JobEntity record transactionally."""

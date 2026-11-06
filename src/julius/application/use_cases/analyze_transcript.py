@@ -17,6 +17,7 @@ from julius.domain.interfaces.analyzer import ISemanticAnalyzer
 from julius.domain.models.clip import ClipCandidate
 from julius.domain.models.transcript import TranscriptEntity
 from julius.infrastructure.llm.gemini_adapter import GeminiSemanticAdapter
+from julius.infrastructure.llm.heuristic_adapter import HeuristicSemanticAdapter
 from julius.infrastructure.llm.openai_adapter import OpenAISemanticAdapter
 
 logger = get_logger("julius.use_case.analyze")
@@ -50,6 +51,8 @@ class AnalyzeTranscriptUseCase:
 
         if analyzer is not None:
             self.analyzer = analyzer
+        elif self.target_provider.lower() == "heuristic":
+            self.analyzer = HeuristicSemanticAdapter()
         elif self.target_provider.lower() == "openai":
             self.analyzer = OpenAISemanticAdapter(
                 api_key=settings.openai_api_key,
@@ -84,6 +87,21 @@ class AnalyzeTranscriptUseCase:
         active_job_id = job_id or f"job-{uuid4().hex[:12]}"
         transcript = self._resolve_transcript(transcript_source)
 
+        # Zero-speech / empty transcript handling
+        if not transcript.words and not transcript.segments:
+            logger.warning(
+                "Transcript contains zero speech words or segments; skipping LLM analysis",
+                job_id=active_job_id,
+            )
+            return AnalysisResult(
+                job_id=active_job_id,
+                candidates=[],
+                total_candidates=0,
+                provider_used=self.target_provider,
+                model_used="none",
+                execution_time_seconds=0.0,
+            )
+
         logger.info(
             "Executing semantic analysis use case",
             job_id=active_job_id,
@@ -96,17 +114,38 @@ class AnalyzeTranscriptUseCase:
 
         start_time = time.perf_counter()
 
-        candidates = await self.analyzer.extract_viral_clips(
-            job_id=active_job_id,
-            transcript=transcript,
-            max_clips=max_clips,
-            min_duration_seconds=min_duration_seconds,
-            max_duration_seconds=max_duration_seconds,
-        )
+        try:
+            candidates = await self.analyzer.extract_viral_clips(
+                job_id=active_job_id,
+                transcript=transcript,
+                max_clips=max_clips,
+                min_duration_seconds=min_duration_seconds,
+                max_duration_seconds=max_duration_seconds,
+            )
+            provider_used = self.target_provider
+            model_name = getattr(self.analyzer, "model_name", "unknown")
+        except Exception as exc:
+            # Fall back to heuristic analyzer if cloud LLM fails and not already using heuristic
+            if not isinstance(self.analyzer, HeuristicSemanticAdapter):
+                logger.warning(
+                    "Cloud LLM analysis failed; falling back to offline speech density heuristics",
+                    job_id=active_job_id,
+                    error=str(exc),
+                )
+                heuristic = HeuristicSemanticAdapter()
+                candidates = await heuristic.extract_viral_clips(
+                    job_id=active_job_id,
+                    transcript=transcript,
+                    max_clips=max_clips,
+                    min_duration_seconds=min_duration_seconds,
+                    max_duration_seconds=max_duration_seconds,
+                )
+                provider_used = "heuristic-fallback"
+                model_name = heuristic.model_name
+            else:
+                raise
 
         elapsed = time.perf_counter() - start_time
-
-        model_name = getattr(self.analyzer, "model_name", "unknown")
 
         logger.info(
             "Semantic analysis use case completed",
@@ -119,7 +158,7 @@ class AnalyzeTranscriptUseCase:
             job_id=active_job_id,
             candidates=candidates,
             total_candidates=len(candidates),
-            provider_used=self.target_provider,
+            provider_used=provider_used,
             model_used=model_name,
             execution_time_seconds=round(elapsed, 2),
         )

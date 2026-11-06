@@ -60,12 +60,12 @@ class FFmpegFiltergraphBuilder:
             )
 
         else:
-            # Default: Blurred Background Canvas
+            # Default: Blurred Background Canvas (Handles 16:9, 4:3, 1:1, 9:16 vertical, 21:9 ultrawide)
             parts.extend(
                 [
                     "[0:v]split=2[bg_src][fg_src]",
                     f"[bg_src]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=25:5,eq=brightness=-0.15:contrast=0.9[bg]",
-                    f"[fg_src]scale={w}:-2[fg]",
+                    f"[fg_src]scale={w}:{h}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2[fg]",
                     "[bg][fg]overlay=(W-w)/2:(H-h)/2[base]",
                 ]
             )

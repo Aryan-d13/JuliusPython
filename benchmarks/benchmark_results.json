@@ -1,0 +1,54 @@
+{
+  "system": {
+    "os": "Windows 11 (64bit)",
+    "processor": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
+    "python_version": "3.12.12",
+    "gpu": {
+      "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "vram_total_mb": 4096.0,
+      "vram_free_mb": 3962.0,
+      "vram_used_mb": 0.0
+    }
+  },
+  "benchmarks": {
+    "media_probe": {
+      "duration_ms": 61.29,
+      "resolution": "1920x1080",
+      "fps": 30.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "audio_normalization": {
+      "duration_seconds": 0.3,
+      "audio_duration_seconds": 10.0,
+      "real_time_factor": 0.03,
+      "memory_mb": 0.0,
+      "output_sample_rate": 16000,
+      "output_channels": 1
+    },
+    "transcription": {
+      "model_used": "whisper-tiny-local",
+      "english": {
+        "audio_duration_seconds": 6.24,
+        "inference_duration_seconds": 11.525,
+        "real_time_factor": 1.847,
+        "word_count": 11
+      },
+      "hindi": {
+        "audio_duration_seconds": 8.33,
+        "inference_duration_seconds": 0.272,
+        "real_time_factor": 0.033,
+        "word_count": 14
+      }
+    },
+    "rendering": {
+      "clip_duration_seconds": 5.0,
+      "render_duration_seconds": 4.639,
+      "render_fps": 32.3,
+      "real_time_factor": 0.928,
+      "encoder": "h264_nvenc",
+      "resolution": "1080x1920 (9:16)",
+      "output_size_mb": 1.22
+    }
+  }
+}

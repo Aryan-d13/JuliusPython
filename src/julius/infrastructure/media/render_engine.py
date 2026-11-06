@@ -211,6 +211,7 @@ class FFmpegRenderEngine(IRenderEngine):
 
         logger.debug("Executing FFmpeg command", encoder=encoder)
 
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -254,6 +255,11 @@ class FFmpegRenderEngine(IRenderEngine):
                 logger.error(
                     "FFmpeg render failed", returncode=proc.returncode, stderr=err_msg[-500:]
                 )
+                if output_path.exists():
+                    try:
+                        output_path.unlink()
+                    except OSError:
+                        pass
                 raise RenderError(
                     f"FFmpeg render process failed with code {proc.returncode}: {err_msg[-300:]}"
                 )
@@ -269,11 +275,23 @@ class FFmpegRenderEngine(IRenderEngine):
             )
             return output_path
 
-        except TimeoutError as exc:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if proc is not None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await proc.wait()
+                except Exception as wait_err:  # noqa: BLE001
+                    logger.debug("render_cleanup_wait_error", error=str(wait_err))
+            if output_path.exists():
+                try:
+                    output_path.unlink()
+                except OSError:
+                    pass
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise RenderTimeoutError(
                 f"FFmpeg render exceeded timeout of {self.timeout_seconds} seconds"
             ) from exc
