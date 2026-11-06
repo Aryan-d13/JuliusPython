@@ -6,6 +6,7 @@ Ingest -> Prepare Audio -> Transcribe -> Analyze -> Render -> Complete.
 
 import asyncio
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -221,7 +222,7 @@ class JobWorker:
         # -------------------------------------------------------------
         job.transition_to(
             JobStatus.DOWNLOADING,
-            progress=0.1,
+            progress=0.05,
             stage="Downloading source media",
         )
         await self.repository.update(job)
@@ -231,7 +232,24 @@ class JobWorker:
         if self.ingest_use_case is None:
             raise RuntimeError("IngestAndPrepareAudioUseCase not configured on worker")
 
-        ingest_result = await self.ingest_use_case.execute(source=target_source, job_id=job.id)
+        last_progress_time = 0.0
+
+        def _on_ingest_progress(stage_name: str, fraction: float):
+            nonlocal last_progress_time
+            now = time.monotonic()
+            if now - last_progress_time >= 1.5 or fraction >= 1.0:
+                last_progress_time = now
+                pct = int(fraction * 100)
+                job.stage_progress = round(0.05 + fraction * 0.15, 2)
+                job.current_stage = f"Downloading source media ({pct}%)"
+                asyncio.create_task(self.repository.update(job))
+                asyncio.create_task(self._emit_event(job, "STAGE_PROGRESS"))
+
+        ingest_result = await self.ingest_use_case.execute(
+            source=target_source,
+            job_id=job.id,
+            progress_callback=_on_ingest_progress,
+        )
         await self._check_cancellation(job)
         job.local_source_path = str(ingest_result.source_path)
         job.media_metadata = ingest_result.probe.model_dump(mode="json")

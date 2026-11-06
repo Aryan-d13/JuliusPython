@@ -48,10 +48,12 @@ class MediaDownloader:
         scratch_dir: Path = Path("./temp"),
         max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+        max_resolution_height: int = 480,
     ):
         self.scratch_dir = Path(scratch_dir)
         self.max_file_size_bytes = max_file_size_bytes
         self.timeout_seconds = timeout_seconds
+        self.max_resolution_height = max_resolution_height
 
     def _is_url(self, source: str) -> bool:
         """Determines if the source string represents a remote HTTP/HTTPS URL."""
@@ -178,8 +180,16 @@ class MediaDownloader:
             elif d.get("status") == "finished" and progress_callback:
                 progress_callback(1.0)
 
+        format_spec = (
+            f"bestvideo[height<={self.max_resolution_height}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={self.max_resolution_height}]+bestaudio/"
+            f"best[height<={self.max_resolution_height}][ext=mp4]/"
+            f"best[height<={self.max_resolution_height}]/"
+            f"best"
+        )
+
         ydl_opts = {
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "format": format_spec,
             "outtmpl": out_template,
             "max_filesize": self.max_file_size_bytes,
             "socket_timeout": self.timeout_seconds,

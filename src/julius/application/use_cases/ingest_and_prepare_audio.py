@@ -43,7 +43,10 @@ class IngestAndPrepareAudioUseCase:
         audio_extractor: AudioExtractor | None = None,
     ):
         settings = get_settings()
-        self.downloader = downloader or MediaDownloader(scratch_dir=settings.temp_dir)
+        self.downloader = downloader or MediaDownloader(
+            scratch_dir=settings.temp_dir,
+            max_resolution_height=settings.download_max_height,
+        )
         self.probe = probe or MediaProbe(ffprobe_binary=settings.ffprobe_binary)
         self.audio_extractor = audio_extractor or AudioExtractor(
             ffmpeg_binary=settings.ffmpeg_binary,

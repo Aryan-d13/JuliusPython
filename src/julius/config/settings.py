@@ -168,7 +168,12 @@ class Settings(BaseSettings):
         description="OpenAI model name",
     )
 
-    # Video & Hardware Acceleration
+    # Video Ingestion & Hardware Acceleration
+    download_max_height: int = Field(
+        default=480,
+        validation_alias=AliasChoices("julius_download_max_height", "download_max_height"),
+        description="Maximum vertical resolution for downloaded source videos (e.g. 480, 720, 1080)",
+    )
     hardware_accel: bool = Field(
         default=True,
         description="Enable NVIDIA NVENC hardware video encoding when available",
