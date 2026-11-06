@@ -89,15 +89,24 @@ class OpenAISemanticAdapter(ISemanticAnalyzer):
             )
 
         if transcript.duration < min_duration_seconds:
+            words = transcript.words
+            if not words or len(words) < 5:
+                logger.warning(
+                    "Transcript duration is shorter than target minimum clip duration with insufficient words",
+                    duration=transcript.duration,
+                    min_duration=min_duration_seconds,
+                    words_count=len(words) if words else 0,
+                )
+                return []
+
             logger.info(
                 "Transcript duration is shorter than target minimum clip duration; packaging full excerpt as clip",
                 duration=transcript.duration,
                 min_duration=min_duration_seconds,
             )
-            words = transcript.words
             start = 0.0
             end = transcript.duration
-            hook = " ".join(w.word for w in words[:10]) if words else transcript.full_text[:50]
+            hook = " ".join(w.word for w in words[:10])
             return [
                 ClipCandidate(
                     id=f"clip-{uuid4().hex[:8]}",

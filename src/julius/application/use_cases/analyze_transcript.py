@@ -125,25 +125,57 @@ class AnalyzeTranscriptUseCase:
             provider_used = self.target_provider
             model_name = getattr(self.analyzer, "model_name", "unknown")
         except Exception as exc:
-            # Fall back to heuristic analyzer if cloud LLM fails and not already using heuristic
-            if not isinstance(self.analyzer, HeuristicSemanticAdapter):
+            settings = get_settings()
+            candidates = None
+
+            # Fallback 1: If primary was Gemini and OpenAI is configured, try OpenAI
+            if self.target_provider.lower() == "gemini" and settings.openai_api_key:
                 logger.warning(
-                    "Cloud LLM analysis failed; falling back to offline speech density heuristics",
+                    "Gemini analysis failed; falling back to OpenAI secondary provider",
                     job_id=active_job_id,
-                    error=str(exc),
+                    gemini_error=str(exc),
                 )
-                heuristic = HeuristicSemanticAdapter()
-                candidates = await heuristic.extract_viral_clips(
-                    job_id=active_job_id,
-                    transcript=transcript,
-                    max_clips=max_clips,
-                    min_duration_seconds=min_duration_seconds,
-                    max_duration_seconds=max_duration_seconds,
-                )
-                provider_used = "heuristic-fallback"
-                model_name = heuristic.model_name
-            else:
-                raise
+                try:
+                    openai_adapter = OpenAISemanticAdapter(
+                        api_key=settings.openai_api_key,
+                        model_name=settings.openai_model,
+                    )
+                    candidates = await openai_adapter.extract_viral_clips(
+                        job_id=active_job_id,
+                        transcript=transcript,
+                        max_clips=max_clips,
+                        min_duration_seconds=min_duration_seconds,
+                        max_duration_seconds=max_duration_seconds,
+                    )
+                    provider_used = "openai-fallback"
+                    model_name = openai_adapter.model_name
+                except Exception as openai_exc:
+                    logger.warning(
+                        "OpenAI fallback analysis also failed; proceeding to offline heuristic",
+                        job_id=active_job_id,
+                        openai_error=str(openai_exc),
+                    )
+
+            # Fallback 2: Offline speech density heuristics
+            if candidates is None:
+                if not isinstance(self.analyzer, HeuristicSemanticAdapter):
+                    logger.warning(
+                        "Cloud LLM analysis unavailable or failed; falling back to offline speech density heuristics",
+                        job_id=active_job_id,
+                        error=str(exc),
+                    )
+                    heuristic = HeuristicSemanticAdapter()
+                    candidates = await heuristic.extract_viral_clips(
+                        job_id=active_job_id,
+                        transcript=transcript,
+                        max_clips=max_clips,
+                        min_duration_seconds=min_duration_seconds,
+                        max_duration_seconds=max_duration_seconds,
+                    )
+                    provider_used = "heuristic-fallback"
+                    model_name = heuristic.model_name
+                else:
+                    raise
 
         elapsed = time.perf_counter() - start_time
 
