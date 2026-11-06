@@ -11,12 +11,8 @@ class ClipCandidate(BaseModel):
 
     id: str = Field(..., description="Unique clip candidate identifier")
     job_id: str = Field(..., description="Parent job identifier")
-    start_time: float = Field(
-        ..., ge=0.0, description="Start timestamp in source video (seconds)"
-    )
-    end_time: float = Field(
-        ..., ge=0.0, description="End timestamp in source video (seconds)"
-    )
+    start_time: float = Field(..., ge=0.0, description="Start timestamp in source video (seconds)")
+    end_time: float = Field(..., ge=0.0, description="End timestamp in source video (seconds)")
     duration: float = Field(
         default=0.0, description="Duration in seconds (derived from end - start)"
     )

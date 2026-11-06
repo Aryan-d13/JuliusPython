@@ -67,12 +67,8 @@ async def test_ingest_file_exceeds_size_limit(sample_video_path: Path, tmp_path:
     # Set an absurdly low size limit of 100 bytes
     downloader = MediaDownloader(scratch_dir=scratch_dir, max_file_size_bytes=100)
 
-    with pytest.raises(
-        FileSizeLimitExceededError, match="exceeds maximum allowed limit"
-    ):
-        await downloader.ingest(
-            source=str(sample_video_path), job_id="job-oversize-001"
-        )
+    with pytest.raises(FileSizeLimitExceededError, match="exceeds maximum allowed limit"):
+        await downloader.ingest(source=str(sample_video_path), job_id="job-oversize-001")
 
 
 @pytest.mark.asyncio

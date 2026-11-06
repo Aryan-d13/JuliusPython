@@ -48,9 +48,7 @@ def test_task_queue_interface_is_abstract():
 
 
 class ConcreteTranscriptionMock(ITranscriptionService):
-    async def transcribe(
-        self, audio_path: Path, language: str | None = None
-    ) -> TranscriptEntity:
+    async def transcribe(self, audio_path: Path, language: str | None = None) -> TranscriptEntity:
         return TranscriptEntity(language=language or "en", duration=10.0, segments=[])
 
 

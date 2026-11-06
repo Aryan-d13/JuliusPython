@@ -1,2 +1,1 @@
 """Julius integration tests package."""
-

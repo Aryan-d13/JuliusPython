@@ -95,19 +95,13 @@ class MediaDownloader:
 
         try:
             if self._is_url(source):
-                dest_path = await self._download_url(
-                    source, job_scratch, progress_callback
-                )
+                dest_path = await self._download_url(source, job_scratch, progress_callback)
             else:
-                dest_path = await self._ingest_local_file(
-                    source, job_scratch, progress_callback
-                )
+                dest_path = await self._ingest_local_file(source, job_scratch, progress_callback)
 
             # Compute cryptographic hash for deduplication and pipeline caching
             sha256_hash = await self.compute_sha256(dest_path)
-            logger.info(
-                "Media ingested successfully", path=str(dest_path), sha256=sha256_hash
-            )
+            logger.info("Media ingested successfully", path=str(dest_path), sha256=sha256_hash)
             return dest_path, sha256_hash
 
         except Exception as exc:
@@ -193,19 +187,14 @@ class MediaDownloader:
                 info = ydl.extract_info(url, download=True)
                 filename = ydl.prepare_filename(info)
                 # If merged into mp4, update target
-                if (
-                    not Path(filename).exists()
-                    and Path(filename).with_suffix(".mp4").exists()
-                ):
+                if not Path(filename).exists() and Path(filename).with_suffix(".mp4").exists():
                     return Path(filename).with_suffix(".mp4")
                 return Path(filename)
 
         try:
             downloaded_path = await asyncio.to_thread(_run_ydl)
         except Exception as exc:
-            raise NetworkDownloadError(
-                f"yt-dlp download failed for URL '{url}': {exc}"
-            ) from exc
+            raise NetworkDownloadError(f"yt-dlp download failed for URL '{url}': {exc}") from exc
 
         # Find the actual downloaded file if filename changed
         if not downloaded_path.exists():
@@ -213,8 +202,6 @@ class MediaDownloader:
             if candidates:
                 downloaded_path = candidates[0]
             else:
-                raise NetworkDownloadError(
-                    f"Downloaded media file not found in {job_scratch}"
-                )
+                raise NetworkDownloadError(f"Downloaded media file not found in {job_scratch}")
 
         return downloaded_path

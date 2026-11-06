@@ -6,7 +6,6 @@ Executes ffprobe subprocess to inspect multimedia containers and streams asynchr
 import asyncio
 import json
 from pathlib import Path
-from typing import Optional
 
 from julius.core.logging import get_logger
 from julius.domain.models.media import MediaProbeResult
@@ -51,14 +50,16 @@ class MediaProbe:
                 proc.communicate(),
                 timeout=self.timeout_seconds,
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             if proc:
                 try:
                     proc.kill()
                 except ProcessLookupError:
                     pass
             logger.error("ffprobe timed out", timeout=self.timeout_seconds, path=str(resolved_path))
-            raise TimeoutError(f"ffprobe timed out after {self.timeout_seconds}s for {resolved_path}") from exc
+            raise TimeoutError(
+                f"ffprobe timed out after {self.timeout_seconds}s for {resolved_path}"
+            ) from exc
 
         if proc.returncode != 0:
             error_msg = stderr.decode("utf-8", errors="replace").strip()
@@ -76,11 +77,11 @@ class MediaProbe:
         streams = data.get("streams", [])
         fmt = data.get("format", {})
 
-        video_stream: Optional[dict] = next(
+        video_stream: dict | None = next(
             (s for s in streams if s.get("codec_type") == "video"),
             None,
         )
-        audio_stream: Optional[dict] = next(
+        audio_stream: dict | None = next(
             (s for s in streams if s.get("codec_type") == "audio"),
             None,
         )
@@ -107,7 +108,7 @@ class MediaProbe:
         pixel_format = video_stream.get("pix_fmt") if video_stream else None
 
         # Parse framerate (r_frame_rate and avg_frame_rate)
-        def _parse_rate(rate_str: Optional[str]) -> float:
+        def _parse_rate(rate_str: str | None) -> float:
             if not rate_str:
                 return 30.0
             if "/" in rate_str:
@@ -124,8 +125,14 @@ class MediaProbe:
 
         # Parse Audio Metrics
         audio_codec = audio_stream.get("codec_name") if audio_stream else None
-        audio_sample_rate = int(audio_stream["sample_rate"]) if audio_stream and "sample_rate" in audio_stream else None
-        audio_channels = int(audio_stream["channels"]) if audio_stream and "channels" in audio_stream else None
+        audio_sample_rate = (
+            int(audio_stream["sample_rate"])
+            if audio_stream and "sample_rate" in audio_stream
+            else None
+        )
+        audio_channels = (
+            int(audio_stream["channels"]) if audio_stream and "channels" in audio_stream else None
+        )
 
         # Container metrics
         container_format = fmt.get("format_name")

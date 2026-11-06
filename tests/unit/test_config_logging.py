@@ -19,7 +19,7 @@ class TestSettings:
         assert settings.environment == "development"
         assert settings.api_port == 8000
         assert settings.api_host == "0.0.0.0"
-        assert settings.whisper_model in ("base", "small", "medium", "large-v3")
+        assert settings.whisper_model == "large-v3-turbo"
         assert settings.storage_backend in ("local", "s3")
         assert isinstance(settings.storage_local_dir, Path)
         assert isinstance(settings.temp_dir, Path)

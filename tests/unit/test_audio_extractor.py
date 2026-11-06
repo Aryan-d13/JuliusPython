@@ -17,9 +17,7 @@ from julius.infrastructure.audio.extractor import (
 
 
 @pytest.mark.asyncio
-async def test_extract_and_normalize_valid_video(
-    sample_video_path: Path, tmp_path: Path
-):
+async def test_extract_and_normalize_valid_video(sample_video_path: Path, tmp_path: Path):
     extractor = AudioExtractor()
     output_wav = tmp_path / "normalized.wav"
 

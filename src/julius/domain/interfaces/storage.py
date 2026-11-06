@@ -35,9 +35,7 @@ class IStorageService(ABC):
         """
 
     @abstractmethod
-    async def get_download_url(
-        self, storage_key: str, expires_in_seconds: int = 3600
-    ) -> str:
+    async def get_download_url(self, storage_key: str, expires_in_seconds: int = 3600) -> str:
         """Generates a temporary signed URL or direct access URL for client streaming.
 
         Args:

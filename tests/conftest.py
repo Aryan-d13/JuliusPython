@@ -38,9 +38,7 @@ def sample_video_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
         str(video_file),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    assert res.returncode == 0, (
-        f"FFmpeg synthetic video generation failed: {res.stderr}"
-    )
+    assert res.returncode == 0, f"FFmpeg synthetic video generation failed: {res.stderr}"
     assert video_file.exists()
     return video_file
 
@@ -73,9 +71,7 @@ def sample_vertical_video_path(tmp_path_factory: pytest.TempPathFactory) -> Path
         str(video_file),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    assert res.returncode == 0, (
-        f"FFmpeg synthetic vertical video generation failed: {res.stderr}"
-    )
+    assert res.returncode == 0, f"FFmpeg synthetic vertical video generation failed: {res.stderr}"
     assert video_file.exists()
     return video_file
 
@@ -100,8 +96,6 @@ def sample_video_no_audio_path(tmp_path_factory: pytest.TempPathFactory) -> Path
         str(video_file),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    assert res.returncode == 0, (
-        f"FFmpeg synthetic silent video generation failed: {res.stderr}"
-    )
+    assert res.returncode == 0, f"FFmpeg synthetic silent video generation failed: {res.stderr}"
     assert video_file.exists()
     return video_file

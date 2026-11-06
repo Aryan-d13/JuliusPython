@@ -29,14 +29,17 @@ class WordTiming(BaseModel):
         """Returns duration of word utterance in seconds."""
         return self.end - self.start
 
+    @property
+    def text(self) -> str:
+        """Alias for word token string."""
+        return self.word
+
 
 class TranscriptSegment(BaseModel):
     """Contiguous sentence or phrasal segment in a transcript."""
 
     id: int = Field(..., description="Sequential segment index")
-    start: float = Field(
-        ..., ge=0.0, description="Start timestamp of segment in seconds"
-    )
+    start: float = Field(..., ge=0.0, description="Start timestamp of segment in seconds")
     end: float = Field(..., ge=0.0, description="End timestamp of segment in seconds")
     text: str = Field(..., description="Full text transcript of segment")
     words: list[WordTiming] = Field(
@@ -48,7 +51,10 @@ class TranscriptEntity(BaseModel):
     """Aggregate entity representing an entire media transcription."""
 
     language: str = Field(
-        default="en", description="Identified spoken language ISO code"
+        default="en", description="Identified spoken language ISO code (e.g. en, hi)"
+    )
+    language_probability: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="Confidence probability of detected language"
     )
     duration: float = Field(..., ge=0.0, description="Total speech duration in seconds")
     segments: list[TranscriptSegment] = Field(
@@ -59,6 +65,16 @@ class TranscriptEntity(BaseModel):
     def full_text(self) -> str:
         """Concatenates all segment text into a single coherent document."""
         return " ".join(seg.text.strip() for seg in self.segments if seg.text.strip())
+
+    @property
+    def text(self) -> str:
+        """Alias for full_text."""
+        return self.full_text
+
+    @property
+    def words(self) -> list[WordTiming]:
+        """Flattens all words across all transcript segments."""
+        return [word for segment in self.segments for word in segment.words]
 
     def get_words_between(self, start_time: float, end_time: float) -> list[WordTiming]:
         """Filters all words that overlap with the provided time interval."""

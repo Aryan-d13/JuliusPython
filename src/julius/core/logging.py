@@ -10,9 +10,7 @@ import sys
 import structlog
 
 
-def configure_logging(
-    environment: str = "development", log_level: str = "INFO"
-) -> None:
+def configure_logging(environment: str = "development", log_level: str = "INFO") -> None:
     """Configures system-wide structured logging for stdlib and structlog."""
     numeric_level = getattr(logging, log_level.upper(), logging.INFO)
 

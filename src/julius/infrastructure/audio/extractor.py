@@ -90,16 +90,12 @@ class AudioExtractor:
             ) from exc
 
         if not probe_result.has_audio:
-            raise NoAudioStreamError(
-                f"Video contains no audio stream: {resolved_input}"
-            )
+            raise NoAudioStreamError(f"Video contains no audio stream: {resolved_input}")
 
         resolved_output.parent.mkdir(parents=True, exist_ok=True)
 
         # Build FFmpeg command with EBU R128 loudness filter and 16kHz resampling
-        af_filter = (
-            f"loudnorm=I={target_lufs}:TP={true_peak_dbtp}:LRA=11,aresample=16000"
-        )
+        af_filter = f"loudnorm=I={target_lufs}:TP={true_peak_dbtp}:LRA=11,aresample=16000"
         cmd = [
             self.ffmpeg_binary,
             "-y",
@@ -145,9 +141,7 @@ class AudioExtractor:
 
         if proc.returncode != 0:
             error_msg = stderr.decode("utf-8", errors="replace").strip()
-            logger.error(
-                "FFmpeg audio extraction failed", code=proc.returncode, stderr=error_msg
-            )
+            logger.error("FFmpeg audio extraction failed", code=proc.returncode, stderr=error_msg)
             raise AudioExtractionError(f"FFmpeg audio extraction failed: {error_msg}")
 
         logger.info(
@@ -186,9 +180,7 @@ class AudioExtractor:
         json_match = re.search(r"\{[^{}]*\"output_i\"[^{}]*\}", stderr_text, re.DOTALL)
         if not json_match:
             # Fallback search for any balanced JSON block
-            json_match = re.search(
-                r"\{[^{}]*\"input_i\"[^{}]*\}", stderr_text, re.DOTALL
-            )
+            json_match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr_text, re.DOTALL)
 
         if not json_match:
             raise RuntimeError(

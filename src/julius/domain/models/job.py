@@ -62,9 +62,7 @@ class JobEntity(BaseModel):
     local_source_path: str | None = Field(
         default=None, description="Local path to downloaded or uploaded source file"
     )
-    status: JobStatus = Field(
-        default=JobStatus.PENDING, description="Current execution state"
-    )
+    status: JobStatus = Field(default=JobStatus.PENDING, description="Current execution state")
     stage_progress: float = Field(
         default=0.0,
         ge=0.0,
@@ -75,21 +73,15 @@ class JobEntity(BaseModel):
         default=None, description="Diagnostic error details if failed"
     )
     clips: list[str] = Field(default_factory=list, description="IDs of generated clips")
-    created_at: datetime = Field(
-        default_factory=_utc_now, description="Job submission timestamp"
-    )
+    created_at: datetime = Field(default_factory=_utc_now, description="Job submission timestamp")
     updated_at: datetime = Field(
         default_factory=_utc_now, description="Last status update timestamp"
     )
 
-    def transition_to(
-        self, new_status: JobStatus, progress: float | None = None
-    ) -> None:
+    def transition_to(self, new_status: JobStatus, progress: float | None = None) -> None:
         """Transitions the job to a new state validating the state machine rules."""
         if self.status.is_terminal:
-            raise ValueError(
-                f"Cannot transition from terminal state {self.status} to {new_status}"
-            )
+            raise ValueError(f"Cannot transition from terminal state {self.status} to {new_status}")
 
         # Allow transitioning directly to FAILED or CANCELLED from any non-terminal state
         allowed = VALID_TRANSITIONS.get(self.status, set())

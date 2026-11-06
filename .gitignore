@@ -54,6 +54,7 @@ logs/
 *.mp4
 *.wav
 *.mp3
+!tests/fixtures/*.wav
 *.ass
 *.webp
 *.jsonl

@@ -24,18 +24,10 @@ class IngestionResult(BaseModel):
     """Aggregate result from the media ingestion and audio preparation pipeline."""
 
     job_id: str = Field(..., description="Unique job execution identifier")
-    source_path: Path = Field(
-        ..., description="Path to isolated raw media file in scratch storage"
-    )
-    sha256: str = Field(
-        ..., description="SHA-256 content checksum of the ingested media"
-    )
-    probe: MediaProbeResult = Field(
-        ..., description="Technical stream properties of input media"
-    )
-    audio_wav_path: Path = Field(
-        ..., description="Path to normalized 16kHz mono PCM WAV file"
-    )
+    source_path: Path = Field(..., description="Path to isolated raw media file in scratch storage")
+    sha256: str = Field(..., description="SHA-256 content checksum of the ingested media")
+    probe: MediaProbeResult = Field(..., description="Technical stream properties of input media")
+    audio_wav_path: Path = Field(..., description="Path to normalized 16kHz mono PCM WAV file")
     loudness: LoudnessMetrics = Field(
         ..., description="Measured EBU R128 broadcast loudness statistics"
     )

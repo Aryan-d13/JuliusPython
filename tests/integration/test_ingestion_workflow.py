@@ -18,9 +18,7 @@ from julius.infrastructure.media.probe import MediaProbe
 
 
 @pytest.mark.asyncio
-async def test_end_to_end_ingestion_and_audio_preparation(
-    sample_video_path: Path, tmp_path: Path
-):
+async def test_end_to_end_ingestion_and_audio_preparation(sample_video_path: Path, tmp_path: Path):
     scratch_dir = tmp_path / "scratch"
     use_case = IngestAndPrepareAudioUseCase(
         downloader=MediaDownloader(scratch_dir=scratch_dir),

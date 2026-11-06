@@ -13,9 +13,7 @@ class ITranscriptionService(ABC):
     """Abstract port for speech recognition and word timestamp alignment."""
 
     @abstractmethod
-    async def transcribe(
-        self, audio_path: Path, language: str | None = None
-    ) -> TranscriptEntity:
+    async def transcribe(self, audio_path: Path, language: str | None = None) -> TranscriptEntity:
         """Transcribes an audio WAV file into a structured TranscriptEntity.
 
         Args:

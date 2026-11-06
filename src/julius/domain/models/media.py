@@ -16,9 +16,7 @@ class MediaProbeResult(BaseModel):
     avg_fps: float | None = Field(
         default=None, gt=0.0, description="Average framerate in frames per second"
     )
-    video_codec: str = Field(
-        ..., description="Video compression codec (e.g. h264, vp9, av1)"
-    )
+    video_codec: str = Field(..., description="Video compression codec (e.g. h264, vp9, av1)")
     pixel_format: str | None = Field(
         default=None, description="Pixel format (e.g. yuv420p, yuv444p)"
     )
