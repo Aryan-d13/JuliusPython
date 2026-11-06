@@ -68,3 +68,4 @@ export function TopNav({ onMenuToggle }: { onMenuToggle: () => void }) {
     </header>
   );
 }
+

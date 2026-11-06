@@ -368,3 +368,4 @@ async def update_password(
 
     logger.info("password_updated_by_user", user_id=current_user.id)
     return {"message": "Password updated successfully."}
+

@@ -19,3 +19,4 @@ describe("Toast Store", () => {
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 });
+

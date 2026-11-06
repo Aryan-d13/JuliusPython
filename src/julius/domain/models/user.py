@@ -29,3 +29,4 @@ class UserEntity(BaseModel):
     is_active: bool = Field(default=True, description="Account active state")
     created_at: datetime = Field(default_factory=_utc_now, description="Account creation timestamp")
     updated_at: datetime = Field(default_factory=_utc_now, description="Last account update timestamp")
+

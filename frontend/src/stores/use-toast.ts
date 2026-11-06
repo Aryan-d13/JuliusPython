@@ -42,3 +42,4 @@ export const toast = {
   info: (title: string, description?: string) =>
     useToastStore.getState().addToast({ title, description, type: "info" }),
 };
+

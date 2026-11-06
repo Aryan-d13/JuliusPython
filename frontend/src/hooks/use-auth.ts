@@ -65,3 +65,4 @@ export const useAuth = create<AuthState>((set) => ({
 
   setUser: (user) => set({ user }),
 }));
+

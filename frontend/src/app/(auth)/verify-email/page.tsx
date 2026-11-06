@@ -90,3 +90,4 @@ export default function VerifyEmailPage() {
     </React.Suspense>
   );
 }
+
