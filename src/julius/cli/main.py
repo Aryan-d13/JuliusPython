@@ -18,10 +18,15 @@ from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUse
 from julius.application.use_cases.ingest_and_prepare_audio import (
     IngestAndPrepareAudioUseCase,
 )
+from julius.application.use_cases.render_clip import RenderClipUseCase
 from julius.application.use_cases.transcribe_audio import TranscribeAudioUseCase
 from julius.config.settings import get_settings
+from julius.domain.models.clip import ClipCandidate
+from julius.domain.models.render import LayoutMode
+from julius.domain.models.transcript import TranscriptEntity
 from julius.infrastructure.audio.transcription_cache import TranscriptionCache
 from julius.infrastructure.audio.whisper_engine import WhisperEngine
+from julius.infrastructure.media.render_engine import RenderError
 
 app = typer.Typer(
     name="julius",
@@ -307,6 +312,153 @@ def analyze(
     out_json.write_text(json.dumps(serialized, indent=2, ensure_ascii=False), encoding="utf-8")
     console.print(
         f"[bold green]Exported {len(result.candidates)} clip candidates to:[/bold green] {out_json}"
+    )
+
+
+@app.command()
+def render(
+    analysis_path: str = typer.Argument(..., help="Path to clips JSON file (from julius analyze)"),
+    source_video: str = typer.Option(..., "--source-video", "-s", help="Path to source video file"),
+    transcript_path: Path | None = typer.Option(
+        None, "--transcript", "-t", help="Optional transcript JSON path to burn subtitles"
+    ),
+    output_dir: Path | None = typer.Option(
+        None, "--output-dir", "-o", help="Directory to save rendered MP4 clips"
+    ),
+    layout: str = typer.Option(
+        "blurred_background",
+        "--layout",
+        "-l",
+        help="Layout preset (blurred_background, center_crop, split_screen)",
+    ),
+    resolution: str = typer.Option(
+        "1080p", "--resolution", "-r", help="Target resolution (1080p, 720p)"
+    ),
+    encoder: str = typer.Option(
+        "auto", "--encoder", "-e", help="Encoder strategy (auto, nvenc, x264)"
+    ),
+    no_subtitles: bool = typer.Option(
+        False, "--no-subtitles", help="Render without burning animated subtitles"
+    ),
+):
+    """Renders selected clip candidates into vertical 9:16 short-form MP4 videos."""
+    resolved_clips_path = Path(analysis_path).resolve()
+    if not resolved_clips_path.exists():
+        console.print(f"[bold red]Clips analysis file not found:[/bold red] {resolved_clips_path}")
+        raise typer.Exit(code=1)
+
+    resolved_source = Path(source_video).resolve()
+    if not resolved_source.exists():
+        console.print(f"[bold red]Source video file not found:[/bold red] {resolved_source}")
+        raise typer.Exit(code=1)
+
+    # 1. Parse Clip Candidates
+    try:
+        raw_data = json.loads(resolved_clips_path.read_text(encoding="utf-8"))
+        if isinstance(raw_data, list):
+            clips = [ClipCandidate.model_validate(item) for item in raw_data]
+        elif isinstance(raw_data, dict):
+            if "clips" in raw_data and isinstance(raw_data["clips"], list):
+                clips = [ClipCandidate.model_validate(item) for item in raw_data["clips"]]
+            else:
+                clips = [ClipCandidate.model_validate(raw_data)]
+        else:
+            raise TypeError("Unrecognized clips file format")
+    except Exception as exc:
+        console.print(f"[bold red]Failed to parse clip candidates:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if not clips:
+        console.print("[bold yellow]No clip candidates found in analysis file.[/bold yellow]")
+        return
+
+    # 2. Parse Transcript if provided
+    transcript: TranscriptEntity | None = None
+    if transcript_path is not None:
+        resolved_t = Path(transcript_path).resolve()
+        if resolved_t.exists():
+            try:
+                t_data = json.loads(resolved_t.read_text(encoding="utf-8"))
+                transcript = TranscriptEntity.model_validate(t_data)
+            except (json.JSONDecodeError, OSError, ValueError) as exc:
+                console.print(
+                    f"[bold yellow]Warning: Failed to parse transcript JSON:[/bold yellow] {exc}"
+                )
+
+    # 3. Determine Layout & Resolution
+    try:
+        layout_mode = LayoutMode(layout.lower())
+    except ValueError:
+        layout_mode = LayoutMode.BLURRED_BACKGROUND
+
+    if resolution.lower() == "720p":
+        target_w, target_h = 720, 1280
+    else:
+        target_w, target_h = 1080, 1920
+
+    use_hw = encoder.lower() != "x264"
+
+    console.print(f"[bold blue]Rendering {len(clips)} Short-Form Video Clip(s)...[/bold blue]")
+    console.print(
+        f"Source: [cyan]{resolved_source.name}[/cyan] | Layout: [cyan]{layout_mode.value}[/cyan] | Resolution: [cyan]{target_w}x{target_h}[/cyan] | Subtitles: [cyan]{'Off' if no_subtitles else 'On'}[/cyan]"
+    )
+
+    use_case = RenderClipUseCase()
+    rendered_results = []
+
+    for i, clip in enumerate(clips, 1):
+        with console.status(
+            f"[bold green]Rendering clip {i}/{len(clips)}: {clip.title}...[/bold green]"
+        ):
+            try:
+                res = asyncio.run(
+                    use_case.execute(
+                        source_video=resolved_source,
+                        clip=clip,
+                        transcript=transcript,
+                        output_dir=output_dir,
+                        layout=layout_mode,
+                        target_width=target_w,
+                        target_height=target_h,
+                        use_hardware_accel=use_hw,
+                        generate_subtitles=not no_subtitles,
+                    )
+                )
+                rendered_results.append(res)
+            except (RenderError, OSError, ValueError) as exc:
+                console.print(f"[bold red]Failed to render clip {clip.id}:[/bold red] {exc}")
+
+    if not rendered_results:
+        console.print("[bold red]Rendering failed for all candidates.[/bold red]")
+        raise typer.Exit(code=1)
+
+    # Summary table
+    table = Table(title="Rendered Video Clips", show_header=True, header_style="bold magenta")
+    table.add_column("Clip ID", style="cyan")
+    table.add_column("Output File", style="bold green")
+    table.add_column("Resolution", style="yellow")
+    table.add_column("Duration", style="white")
+    table.add_column("Render Time", style="green")
+    table.add_column("Encoder", style="magenta")
+
+    for r in rendered_results:
+        table.add_row(
+            r.clip_id,
+            r.video_path.name,
+            f"{r.width}x{r.height}",
+            f"{r.duration:.1f}s",
+            f"{r.render_time_seconds:.1f}s",
+            r.encoder_used.upper(),
+        )
+
+    console.print(table)
+    console.print(
+        Panel(
+            f"[bold green]Successfully rendered {len(rendered_results)} vertical video(s)![/bold green]\n"
+            f"Output directory:\n[bold white]{rendered_results[0].video_path.parent}[/bold white]",
+            title="Rendering Complete",
+            border_style="green",
+        )
     )
 
 

@@ -115,7 +115,9 @@ async def test_openai_fallback_to_json_object_mode():
 
     mock_client = MagicMock()
     # Simulate beta.chat.completions.parse failing/raising
-    mock_client.beta.chat.completions.parse = AsyncMock(side_effect=RuntimeError("parse unsupported"))
+    mock_client.beta.chat.completions.parse = AsyncMock(
+        side_effect=RuntimeError("parse unsupported")
+    )
 
     # Fallback chat.completions.create succeeds with json string
     mock_choice = MagicMock()

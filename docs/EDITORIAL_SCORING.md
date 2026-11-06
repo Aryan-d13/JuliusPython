@@ -47,3 +47,4 @@ When processing overlapping chunk windows or adjacent segments:
 1. Two candidates with an intersection-over-shorter-duration temporal overlap exceeding **35%** are classified as competing duplicates.
 2. The candidate with the higher composite score $(\text{virality\_score} \times 10 + \text{completeness\_score})$ is retained; the competing candidate is pruned.
 3. All selected candidates have their start and end boundaries snapped to authoritative transcript word-level timestamps via `ClipBoundaryAligner`.
+

@@ -1,5 +1,6 @@
 """Unit tests for Julius CLI command interface."""
 
+import json
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -127,3 +128,75 @@ def test_cli_analyze_command_mocked(tmp_path: Path):
         assert "The Best AI CLI in the World" in result.stdout
         assert "97/100" in result.stdout
         assert out_clips.exists()
+
+
+def test_cli_render_missing_analysis_file():
+    result = runner.invoke(
+        app, ["render", "nonexistent_analysis.json", "--source-video", "source.mp4"]
+    )
+    assert result.exit_code == 1
+    assert "Clips analysis file not found" in result.stdout
+
+
+def test_cli_render_command_mocked(tmp_path: Path):
+    from unittest.mock import AsyncMock, patch
+
+    from julius.application.use_cases.render_clip import RenderResult
+
+    fake_source = tmp_path / "source.mp4"
+    fake_source.write_bytes(b"\x00" * 1024)
+
+    fake_analysis = tmp_path / "analysis.json"
+    fake_analysis.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "clip-cli-render-01",
+                    "job_id": "job-render-cli",
+                    "start_time": 0.0,
+                    "end_time": 10.0,
+                    "title": "CLI Render Test",
+                    "hook": "Hook text",
+                    "virality_score": 90,
+                    "rationale": "Rationale",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    fake_rendered_video = tmp_path / "clip-cli-render-01.mp4"
+    fake_rendered_video.write_bytes(b"\x00" * 4096)
+
+    mock_render_result = RenderResult(
+        clip_id="clip-cli-render-01",
+        video_path=fake_rendered_video,
+        subtitle_path=None,
+        thumbnail_path=None,
+        duration=10.0,
+        width=1080,
+        height=1920,
+        render_time_seconds=2.5,
+        encoder_used="h264_nvenc",
+    )
+
+    with patch(
+        "julius.application.use_cases.render_clip.RenderClipUseCase.execute",
+        new_callable=AsyncMock,
+        return_value=mock_render_result,
+    ):
+        result = runner.invoke(
+            app,
+            [
+                "render",
+                str(fake_analysis),
+                "--source-video",
+                str(fake_source),
+                "--output-dir",
+                str(tmp_path / "out"),
+            ],
+        )
+        assert result.exit_code == 0
+        assert "Rendered Video Clips" in result.stdout
+        assert "1080x1920" in result.stdout
+        assert "H264_NVENC" in result.stdout
