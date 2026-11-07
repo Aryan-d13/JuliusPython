@@ -33,3 +33,4 @@ Write-Host "                ALL JULIUS SERVICES STOPPED                         
 Write-Host "====================================================================" -ForegroundColor Green
 Write-Host ""
 Start-Sleep -Seconds 2
+
