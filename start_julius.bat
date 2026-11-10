@@ -62,7 +62,7 @@ ping 127.0.0.1 -n 4 >nul
 
 REM 5. Start Background Worker Pool
 echo [*] Starting Background Worker Pool (Whisper + NVENC)...
-start "[Julius 3/4] Worker Pool" cmd /k "cd /d %SCRIPT_DIR% && call .venv\Scripts\activate.bat && julius worker start --concurrency 2 --gpu-concurrency 1"
+start "[Julius 3/4] Worker Pool (Staged SEDA)" cmd /k "cd /d %SCRIPT_DIR% && call .venv\Scripts\activate.bat && julius worker start --download-workers 2 --transcribe-workers 1 --analyze-workers 4 --render-workers 1"
 ping 127.0.0.1 -n 3 >nul
 
 REM 6. Start Next.js Frontend
