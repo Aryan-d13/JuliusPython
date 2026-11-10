@@ -35,6 +35,20 @@ else
 end
 """
 
+STAGE_STREAM_MAP: dict[str, str] = {
+    "download": "julius:stream:download",
+    "transcribe": "julius:stream:transcribe",
+    "analyze": "julius:stream:analyze",
+    "render": "julius:stream:render",
+}
+
+STAGE_GROUP_MAP: dict[str, str] = {
+    "download": "julius:group:download",
+    "transcribe": "julius:group:transcribe",
+    "analyze": "julius:group:analyze",
+    "render": "julius:group:render",
+}
+
 
 class RedisTaskQueue(ITaskQueue):
     """Production Redis Streams implementation of ITaskQueue with Consumer Groups."""
@@ -196,6 +210,160 @@ class RedisTaskQueue(ITaskQueue):
         logger.debug("job_acknowledged", message_id=message_id, acked=bool(acked))
         return bool(acked)
 
+    def get_stage_stream_key(self, stage: str) -> str:
+        """Returns the Redis stream key for a given processing stage."""
+        return STAGE_STREAM_MAP.get(stage, f"julius:stream:{stage}")
+
+    def get_stage_group_name(self, stage: str) -> str:
+        """Returns the consumer group name for a given processing stage."""
+        return STAGE_GROUP_MAP.get(stage, f"julius:group:{stage}")
+
+    async def ensure_stage_group_exists(self, stage: str) -> None:
+        """Idempotently creates the Redis Stream and Consumer Group for a stage."""
+        stream_key = self.get_stage_stream_key(stage)
+        group_name = self.get_stage_group_name(stage)
+        try:
+            await self._client.xgroup_create(
+                name=stream_key,
+                groupname=group_name,
+                id="0",
+                mkstream=True,
+            )
+            logger.info(
+                "redis_stage_consumer_group_created",
+                stage=stage,
+                stream=stream_key,
+                group=group_name,
+            )
+        except ResponseError as e:
+            if "BUSYGROUP" in str(e):
+                logger.debug(
+                    "redis_stage_consumer_group_exists",
+                    stage=stage,
+                    stream=stream_key,
+                    group=group_name,
+                )
+            else:
+                logger.error("redis_stage_group_create_error", stage=stage, error=str(e))
+                raise
+
+    async def enqueue_stage_job(
+        self,
+        stage: str,
+        job_id: str,
+        priority: int = 0,
+        retry_count: int = 0,
+    ) -> bool:
+        """Pushes a job identifier to the stage-specific Redis stream."""
+        await self.ensure_stage_group_exists(stage)
+        stream_key = self.get_stage_stream_key(stage)
+        payload = {
+            "job_id": job_id,
+            "priority": str(priority),
+            "retry_count": str(retry_count),
+            "enqueued_at": str(time.time()),
+        }
+        message_id = await self._client.xadd(stream_key, fields=payload)
+        logger.info(
+            "stage_job_enqueued_in_redis",
+            stage=stage,
+            job_id=job_id,
+            message_id=message_id,
+            priority=priority,
+            retry_count=retry_count,
+        )
+        return True
+
+    async def dequeue_stage_message(
+        self,
+        stage: str,
+        timeout_seconds: int = 5,
+        min_idle_recovery_seconds: int = 120,
+    ) -> tuple[str, str, int] | None:
+        """Dequeues the next task message from the stage-specific stream.
+
+        First attempts to recover any orphaned pending messages from dead consumers,
+        then reads new messages from the stream.
+
+        Returns:
+            Tuple of (message_id, job_id, retry_count) or None on timeout.
+        """
+        await self.ensure_stage_group_exists(stage)
+        stream_key = self.get_stage_stream_key(stage)
+        group_name = self.get_stage_group_name(stage)
+
+        # Step 1: Attempt to recover orphaned pending messages
+        recovered = await self.recover_pending_messages(
+            min_idle_seconds=min_idle_recovery_seconds,
+            count=1,
+            stream_key=stream_key,
+            group_name=group_name,
+        )
+        if recovered:
+            msg_id, job_id, retries = recovered[0]
+            logger.info(
+                "recovered_stage_pending_job",
+                stage=stage,
+                message_id=msg_id,
+                job_id=job_id,
+                retries=retries,
+            )
+            return (msg_id, job_id, retries)
+
+        # Step 2: Read new unassigned messages (">")
+        block_ms = timeout_seconds * 1000
+        streams = {stream_key: ">"}
+        try:
+            results = await self._client.xreadgroup(
+                groupname=group_name,
+                consumername=self.consumer_name,
+                streams=streams,
+                count=1,
+                block=block_ms,
+            )
+        except ResponseError as e:
+            if "NOGROUP" in str(e):
+                await self.ensure_stage_group_exists(stage)
+                return None
+            raise
+
+        if not results:
+            return None
+
+        # Format: [[stream_name, [(msg_id, data_dict)]]]
+        _stream_name, messages = results[0]
+        if not messages:
+            return None
+
+        msg_id, data = messages[0]
+        job_id = data.get("job_id", "")
+        retry_count = int(data.get("retry_count", 0))
+
+        logger.debug(
+            "stage_job_dequeued_from_redis",
+            stage=stage,
+            message_id=msg_id,
+            job_id=job_id,
+            retry_count=retry_count,
+            consumer=self.consumer_name,
+        )
+        return (msg_id, job_id, retry_count)
+
+    async def ack_stage_job(self, stage: str, message_id: str) -> bool:
+        """Acknowledges successful stage processing and cleans up the message from the stream."""
+        stream_key = self.get_stage_stream_key(stage)
+        group_name = self.get_stage_group_name(stage)
+        acked = await self._client.xack(stream_key, group_name, message_id)
+        if acked:
+            await self._client.xdel(stream_key, message_id)
+        logger.debug(
+            "stage_job_acknowledged",
+            stage=stage,
+            message_id=message_id,
+            acked=bool(acked),
+        )
+        return bool(acked)
+
     async def nack_job(
         self,
         message_id: str,
@@ -268,14 +436,18 @@ class RedisTaskQueue(ITaskQueue):
         self,
         min_idle_seconds: int = 120,
         count: int = 10,
+        stream_key: str | None = None,
+        group_name: str | None = None,
     ) -> list[tuple[str, str, int]]:
         """Recovers unacknowledged messages idle longer than min_idle_seconds using XPENDING and XCLAIM."""
+        target_stream = stream_key or self.stream_key
+        target_group = group_name or self.group_name
         min_idle_ms = min_idle_seconds * 1000
         claimed_messages: list[tuple[str, str, int]] = []
 
         try:
             # Check summary pending info
-            pending_summary = await self._client.xpending(self.stream_key, self.group_name)
+            pending_summary = await self._client.xpending(target_stream, target_group)
             total_pending = (
                 pending_summary.get("pending", 0)
                 if isinstance(pending_summary, dict)
@@ -291,8 +463,8 @@ class RedisTaskQueue(ITaskQueue):
 
             # Retrieve detailed pending entries
             pending_entries = await self._client.xpending_range(
-                name=self.stream_key,
-                groupname=self.group_name,
+                name=target_stream,
+                groupname=target_group,
                 min="-",
                 max="+",
                 count=count,
@@ -314,8 +486,8 @@ class RedisTaskQueue(ITaskQueue):
 
             # Claim messages for this consumer
             claimed = await self._client.xclaim(
-                name=self.stream_key,
-                groupname=self.group_name,
+                name=target_stream,
+                groupname=target_group,
                 consumername=self.consumer_name,
                 min_idle_time=min_idle_ms,
                 message_ids=candidate_ids,
