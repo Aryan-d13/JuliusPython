@@ -7,8 +7,8 @@ from julius.domain.models.job import JobEntity, JobStatus
 
 def test_job_default_initial_state():
     job = JobEntity(id="job-sm-01")
-    assert job.status == JobStatus.QUEUED
-    assert job.current_stage is None
+    assert job.status in (JobStatus.QUEUED, JobStatus.PENDING)
+    assert job.current_stage == "Waiting for available worker..."
     assert job.stage_progress == 0.0
     assert job.retry_count == 0
     assert not job.cancellation_requested
@@ -57,12 +57,12 @@ def test_invalid_state_transitions_raise_value_error():
 
     # Cannot jump directly from QUEUED to RENDERING or COMPLETED
     with pytest.raises(
-        ValueError, match="Invalid state transition: JobStatus.QUEUED -> JobStatus.RENDERING"
+        ValueError, match=r"Invalid state transition: JobStatus\.(QUEUED|PENDING) -> JobStatus\.RENDERING"
     ):
         job.transition_to(JobStatus.RENDERING)
 
     with pytest.raises(
-        ValueError, match="Invalid state transition: JobStatus.QUEUED -> JobStatus.COMPLETED"
+        ValueError, match=r"Invalid state transition: JobStatus\.(QUEUED|PENDING) -> JobStatus\.COMPLETED"
     ):
         job.transition_to(JobStatus.COMPLETED)
 

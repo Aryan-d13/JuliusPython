@@ -13,9 +13,9 @@ from pydantic import BaseModel, Field
 class JobStatus(str, Enum):
     """Lifecycle statuses for a Julius video processing job."""
 
-    QUEUED = "QUEUED"
+    PENDING = "PENDING"
     DOWNLOADING = "DOWNLOADING"
-    PREPARING_AUDIO = "PREPARING_AUDIO"
+    PREPARING_AUDIO = "PREPARING_AUDIO"  # Retained for legacy compatibility
     TRANSCRIBING = "TRANSCRIBING"
     ANALYZING = "ANALYZING"
     RENDERING = "RENDERING"
@@ -24,7 +24,7 @@ class JobStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
     # Backward compatibility aliases
-    PENDING = "QUEUED"  # noqa: PIE796
+    QUEUED = "PENDING"  # noqa: PIE796
     INGESTING = "DOWNLOADING"  # noqa: PIE796
 
     @property
@@ -35,7 +35,7 @@ class JobStatus(str, Enum):
 
 # Valid forward state transitions mapping
 VALID_TRANSITIONS: dict[JobStatus, set[JobStatus]] = {
-    JobStatus.QUEUED: {JobStatus.DOWNLOADING, JobStatus.CANCELLED, JobStatus.FAILED},
+    JobStatus.PENDING: {JobStatus.DOWNLOADING, JobStatus.CANCELLED, JobStatus.FAILED},
     JobStatus.DOWNLOADING: {
         JobStatus.PREPARING_AUDIO,
         JobStatus.TRANSCRIBING,  # Backwards compatibility if audio extraction is combined
@@ -100,9 +100,12 @@ class JobEntity(BaseModel):
     copy_language: str = Field(
         default="en", description="Language for generated video hook copy overlay ('en' or 'hi')"
     )
-    status: JobStatus = Field(default=JobStatus.QUEUED, description="Current execution state")
-    current_stage: str | None = Field(
-        default=None, description="Human-readable description of current execution stage"
+    status: JobStatus = Field(
+        default=JobStatus.PENDING, description="Current execution state"
+    )
+    current_stage: str = Field(
+        default="Waiting for available worker...",
+        description="Human-readable sub-phase label within active stage",
     )
     stage_progress: float = Field(
         default=0.0,
@@ -182,14 +185,14 @@ class JobEntity(BaseModel):
         self.completed_at = _utc_now()
 
     def request_cancellation(self) -> None:
-        """Requests cancellation of the job, immediately transitioning if still QUEUED."""
+        """Requests cancellation of the job, immediately transitioning if still PENDING."""
         self.cancellation_requested = True
-        if self.status == JobStatus.QUEUED:
+        if self.status in (JobStatus.PENDING, JobStatus.QUEUED):
             self.transition_to(JobStatus.CANCELLED)
         self.updated_at = _utc_now()
 
     def reset_for_retry(self) -> None:
-        """Explicitly resets a failed or cancelled job back to QUEUED for re-execution."""
+        """Explicitly resets a failed or cancelled job back to PENDING for re-execution."""
         if not self.status.is_terminal and not self.cancellation_requested:
             raise ValueError(f"Cannot retry job in active non-terminal status: {self.status}")
         if self.retry_count >= self.max_retries:
@@ -198,7 +201,7 @@ class JobEntity(BaseModel):
             )
 
         self.retry_count += 1
-        self.status = JobStatus.QUEUED
+        self.status = JobStatus.PENDING
         self.current_stage = "QUEUED_FOR_RETRY"
         self.stage_progress = 0.0
         self.error_message = None
