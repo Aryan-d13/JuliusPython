@@ -79,8 +79,23 @@ class LLMClipCandidate(BaseModel):
             if "end_time" not in data and "end" in data:
                 data["end_time"] = float(data["end"])
             # Normalize virality score
-            if "virality_score" not in data and "score" in data:
-                data["virality_score"] = int(data["score"])
+            if "virality_score" in data and data["virality_score"] is not None:
+                try:
+                    data["virality_score"] = int(round(float(data["virality_score"])))
+                except (ValueError, TypeError):
+                    data["virality_score"] = 85
+            elif "score" in data and data["score"] is not None:
+                try:
+                    data["virality_score"] = int(round(float(data["score"])))
+                except (ValueError, TypeError):
+                    data["virality_score"] = 85
+
+            # Normalize completeness score
+            if "completeness_score" in data and data["completeness_score"] is not None:
+                try:
+                    data["completeness_score"] = int(round(float(data["completeness_score"])))
+                except (ValueError, TypeError):
+                    data["completeness_score"] = 8
             # Normalize text / hook / title / reasoning
             text_val = str(data.get("text") or "").strip()
             reason_val = str(data.get("reasoning") or "").strip()

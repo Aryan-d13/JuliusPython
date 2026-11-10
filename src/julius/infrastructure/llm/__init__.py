@@ -10,6 +10,7 @@ from julius.infrastructure.llm.exceptions import (
     SemanticAnalysisError,
 )
 from julius.infrastructure.llm.gemini_adapter import GeminiSemanticAdapter
+from julius.infrastructure.llm.groq_adapter import GroqSemanticAdapter
 from julius.infrastructure.llm.openai_adapter import OpenAISemanticAdapter
 from julius.infrastructure.llm.ranker import ClipRanker
 from julius.infrastructure.llm.schemas import (
@@ -22,6 +23,7 @@ __all__ = [
     "ClipRanker",
     "EmptyTranscriptError",
     "GeminiSemanticAdapter",
+    "GroqSemanticAdapter",
     "InvalidLlmResponseError",
     "LLMClipCandidate",
     "LLMSemanticAnalysisResponse",

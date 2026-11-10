@@ -1,0 +1,215 @@
+"""Unit tests for Groq Semantic Content Intelligence Adapter and fallback behavior."""
+
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+import pytest
+
+from julius.application.use_cases.analyze_transcript import AnalyzeTranscriptUseCase
+from julius.domain.models.transcript import (
+    TranscriptEntity,
+    TranscriptSegment,
+    WordTiming,
+)
+from julius.infrastructure.llm.exceptions import MissingApiKeyError
+from julius.infrastructure.llm.groq_adapter import (
+    FALLBACK_GROQ_MODEL,
+    PRIMARY_GROQ_MODEL,
+    GroqSemanticAdapter,
+)
+
+
+@pytest.fixture
+def sample_transcript() -> TranscriptEntity:
+    return TranscriptEntity(
+        full_text="Hello and welcome to this video about coding in Python. We will explore fast data structures today.",
+        language="en",
+        duration=45.0,
+        segments=[
+            TranscriptSegment(
+                id=0,
+                start=0.0,
+                end=15.0,
+                text="Hello and welcome to this video about coding in Python.",
+                words=[
+                    WordTiming(word="Hello", start=0.0, end=0.8, probability=0.99),
+                    WordTiming(word="and", start=0.9, end=1.2, probability=0.99),
+                    WordTiming(word="welcome", start=1.3, end=2.0, probability=0.99),
+                    WordTiming(word="to", start=2.1, end=2.3, probability=0.99),
+                    WordTiming(word="this", start=2.4, end=2.7, probability=0.99),
+                    WordTiming(word="video", start=2.8, end=3.5, probability=0.99),
+                ],
+            ),
+            TranscriptSegment(
+                id=1,
+                start=15.0,
+                end=45.0,
+                text="We will explore fast data structures today.",
+                words=[
+                    WordTiming(word="We", start=15.0, end=15.5, probability=0.99),
+                    WordTiming(word="will", start=15.6, end=16.0, probability=0.99),
+                    WordTiming(word="explore", start=16.1, end=17.0, probability=0.99),
+                    WordTiming(word="fast", start=17.1, end=17.8, probability=0.99),
+                    WordTiming(word="structures", start=17.9, end=19.0, probability=0.99),
+                    WordTiming(word="today.", start=19.1, end=20.0, probability=0.99),
+                ],
+            ),
+        ],
+    )
+
+
+def test_groq_adapter_missing_api_key_raises_error():
+    adapter = GroqSemanticAdapter(api_key=None)
+    with pytest.raises(MissingApiKeyError):
+        _ = adapter.client
+
+
+def test_groq_adapter_initialization_defaults():
+    adapter = GroqSemanticAdapter(api_key="gsk_test123")
+    assert adapter.api_key == "gsk_test123"
+    assert adapter.model_name == PRIMARY_GROQ_MODEL
+    assert adapter.base_url == "https://api.groq.com/openai/v1"
+
+
+@pytest.mark.asyncio
+async def test_groq_adapter_extract_viral_clips(sample_transcript):
+    mock_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 20.0,
+                "title": "Python Data Structures",
+                "hook": "We will explore fast data structures today.",
+                "pov_en": "Fast data structures in Python",
+                "pov_hi": "पायथन में तेज़ डेटा संरचनाएं",
+                "summary": "Exploring fast structures in python",
+                "virality_score": 9.2,
+                "completeness_score": 9.5,
+                "category": "education",
+                "language": "en",
+                "rationale": "High curiosity hook on algorithms",
+                "tags": ["#python", "#coding"],
+            }
+        ]
+    }
+
+    mock_choice = MagicMock()
+    mock_choice.message.content = json.dumps(mock_payload)
+    mock_response = MagicMock(choices=[mock_choice])
+
+    adapter = GroqSemanticAdapter(api_key="gsk_test123")
+    mock_client = AsyncMock()
+    mock_client.chat.completions.create.return_value = mock_response
+    adapter._client = mock_client
+
+    clips = await adapter.extract_viral_clips(
+        job_id="job-test-groq",
+        transcript=sample_transcript,
+        max_clips=3,
+        min_duration_seconds=10.0,
+        max_duration_seconds=30.0,
+    )
+
+    assert len(clips) == 1
+    assert clips[0].title == "Python Data Structures"
+    assert clips[0].virality_score == 9
+    assert clips[0].pov_en == "Fast data structures in Python"
+    mock_client.chat.completions.create.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_groq_adapter_handles_markdown_json_wrapping(sample_transcript):
+    raw_json = json.dumps({
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 20.0,
+                "title": "Wrapped JSON",
+                "hook": "Hook statement",
+                "pov_en": "Short POV",
+                "pov_hi": "छोटा POV",
+                "summary": "Summary text",
+                "virality_score": 8.0,
+                "completeness_score": 8.0,
+                "category": "tech",
+                "language": "en",
+                "rationale": "Strong hook",
+                "tags": ["#tech"],
+            }
+        ]
+    })
+    # Wrap in markdown code fences
+    wrapped = f"```json\n{raw_json}\n```"
+
+    mock_choice = MagicMock()
+    mock_choice.message.content = wrapped
+    mock_response = MagicMock(choices=[mock_choice])
+
+    adapter = GroqSemanticAdapter(api_key="gsk_test123")
+    mock_client = AsyncMock()
+    mock_client.chat.completions.create.return_value = mock_response
+    adapter._client = mock_client
+
+    clips = await adapter.extract_viral_clips(
+        job_id="job-markdown-test",
+        transcript=sample_transcript,
+        max_clips=1,
+        min_duration_seconds=10.0,
+        max_duration_seconds=30.0,
+    )
+    assert len(clips) == 1
+    assert clips[0].title == "Wrapped JSON"
+
+
+@pytest.mark.asyncio
+async def test_analyze_transcript_falls_back_to_groq(sample_transcript):
+    mock_gemini = AsyncMock()
+    mock_gemini.extract_viral_clips.side_effect = RuntimeError("503 UNAVAILABLE Model overloaded")
+
+    mock_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 20.0,
+                "title": "Groq Fallback Clip",
+                "hook": "We will explore fast structures.",
+                "pov_en": "Fast structures explored here",
+                "pov_hi": "तेज़ संरचनाएं यहां खोजी गईं",
+                "summary": "Analysis via Groq",
+                "virality_score": 9.0,
+                "completeness_score": 9.0,
+                "category": "education",
+                "language": "en",
+                "rationale": "High value insight",
+                "tags": ["#education"],
+            }
+        ]
+    }
+
+    mock_choice = MagicMock()
+    mock_choice.message.content = json.dumps(mock_payload)
+    mock_groq_resp = MagicMock(choices=[mock_choice])
+
+    with patch("julius.application.use_cases.analyze_transcript.get_settings") as mock_settings:
+        mock_settings.return_value = MagicMock(
+            llm_provider="gemini",
+            groq_api_key="gsk_fallback_key",
+            groq_model="llama-3.3-70b-versatile",
+            openai_api_key=None,
+        )
+
+        with patch("julius.infrastructure.llm.groq_adapter.AsyncOpenAI") as mock_openai_cls:
+            mock_client_instance = AsyncMock()
+            mock_client_instance.chat.completions.create.return_value = mock_groq_resp
+            mock_openai_cls.return_value = mock_client_instance
+
+            use_case = AnalyzeTranscriptUseCase(analyzer=mock_gemini, provider="gemini")
+            result = await use_case.execute(
+                transcript_source=sample_transcript,
+                job_id="job-fallback-1",
+                min_duration_seconds=10.0,
+                max_duration_seconds=30.0,
+            )
+
+            assert result.provider_used == "groq-fallback"
+            assert result.total_candidates == 1
+            assert result.candidates[0].title == "Groq Fallback Clip"

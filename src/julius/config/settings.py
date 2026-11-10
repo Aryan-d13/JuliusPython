@@ -142,7 +142,7 @@ class Settings(BaseSettings):
     )
 
     # Semantic LLM Options
-    llm_provider: Literal["gemini", "openai", "heuristic"] = Field(
+    llm_provider: Literal["gemini", "groq", "openai", "heuristic"] = Field(
         default="gemini",
         validation_alias=AliasChoices("julius_llm_provider", "llm_provider"),
         description="Default cloud LLM provider for viral analysis",
@@ -151,6 +151,11 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("julius_gemini_api_key", "gemini_api_key"),
         description="Google Gemini API key",
+    )
+    groq_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_groq_api_key", "groq_api_key"),
+        description="Groq API key",
     )
     openai_api_key: str | None = Field(
         default=None,
@@ -161,6 +166,11 @@ class Settings(BaseSettings):
         default="gemini-2.5-flash-lite",
         validation_alias=AliasChoices("julius_gemini_model", "gemini_model"),
         description="Gemini model name (default: gemini-2.5-flash-lite)",
+    )
+    groq_model: str = Field(
+        default="llama-3.3-70b-versatile",
+        validation_alias=AliasChoices("julius_groq_model", "groq_model"),
+        description="Groq model name (default: llama-3.3-70b-versatile)",
     )
     openai_model: str = Field(
         default="gpt-4o-mini",

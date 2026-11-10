@@ -17,6 +17,7 @@ from julius.domain.interfaces.analyzer import ISemanticAnalyzer
 from julius.domain.models.clip import ClipCandidate
 from julius.domain.models.transcript import TranscriptEntity
 from julius.infrastructure.llm.gemini_adapter import GeminiSemanticAdapter
+from julius.infrastructure.llm.groq_adapter import GroqSemanticAdapter
 from julius.infrastructure.llm.heuristic_adapter import HeuristicSemanticAdapter
 from julius.infrastructure.llm.openai_adapter import OpenAISemanticAdapter
 
@@ -53,6 +54,11 @@ class AnalyzeTranscriptUseCase:
             self.analyzer = analyzer
         elif self.target_provider.lower() == "heuristic":
             self.analyzer = HeuristicSemanticAdapter()
+        elif self.target_provider.lower() == "groq":
+            self.analyzer = GroqSemanticAdapter(
+                api_key=settings.groq_api_key,
+                model_name=settings.groq_model,
+            )
         elif self.target_provider.lower() == "openai":
             self.analyzer = OpenAISemanticAdapter(
                 api_key=settings.openai_api_key,
@@ -130,12 +136,40 @@ class AnalyzeTranscriptUseCase:
             settings = get_settings()
             candidates = None
 
-            # Fallback 1: If primary was Gemini and OpenAI is configured, try OpenAI
-            if self.target_provider.lower() == "gemini" and settings.openai_api_key:
+            # Fallback 1: If primary failed and Groq is configured, try Groq high-speed LPU
+            if self.target_provider.lower() != "groq" and settings.groq_api_key:
                 logger.warning(
-                    "Gemini analysis failed; falling back to OpenAI secondary provider",
+                    f"{self.target_provider} analysis failed; falling back to Groq secondary provider",
                     job_id=active_job_id,
-                    gemini_error=str(exc),
+                    primary_error=str(exc),
+                )
+                try:
+                    groq_adapter = GroqSemanticAdapter(
+                        api_key=settings.groq_api_key,
+                        model_name=settings.groq_model,
+                    )
+                    candidates = await groq_adapter.extract_viral_clips(
+                        job_id=active_job_id,
+                        transcript=transcript,
+                        max_clips=max_clips,
+                        min_duration_seconds=min_duration_seconds,
+                        max_duration_seconds=max_duration_seconds,
+                    )
+                    provider_used = "groq-fallback"
+                    model_name = groq_adapter.model_name
+                except Exception as groq_exc:
+                    logger.warning(
+                        "Groq fallback analysis also failed; proceeding to next fallback",
+                        job_id=active_job_id,
+                        groq_error=str(groq_exc),
+                    )
+
+            # Fallback 2: If previous failed and OpenAI is configured, try OpenAI
+            if candidates is None and self.target_provider.lower() != "openai" and settings.openai_api_key:
+                logger.warning(
+                    "Cloud LLM analysis failed; falling back to OpenAI tertiary provider",
+                    job_id=active_job_id,
+                    prior_error=str(exc),
                 )
                 try:
                     openai_adapter = OpenAISemanticAdapter(
@@ -158,7 +192,7 @@ class AnalyzeTranscriptUseCase:
                         openai_error=str(openai_exc),
                     )
 
-            # Fallback 2: Offline speech density heuristics
+            # Fallback 3: Offline speech density heuristics
             if candidates is None:
                 if not isinstance(self.analyzer, HeuristicSemanticAdapter):
                     logger.warning(
