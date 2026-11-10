@@ -31,8 +31,12 @@ class WorkerPool:
         self,
         queue: RedisTaskQueue,
         repository: IJobRepository,
-        concurrency: int = 2,
+        concurrency: int | None = None,
         gpu_concurrency: int = 1,
+        download_concurrency: int = 2,
+        transcribe_concurrency: int = 1,
+        analyze_concurrency: int = 4,
+        render_concurrency: int = 1,
         min_idle_recovery_seconds: int = 120,
         ingest_use_case: IngestAndPrepareAudioUseCase | None = None,
         transcribe_use_case: TranscribeAudioUseCase | None = None,
@@ -40,11 +44,16 @@ class WorkerPool:
         render_use_case: RenderClipUseCase | None = None,
         settings: Settings | None = None,
         event_service: EventService | None = None,
+        staged: bool | None = None,
     ) -> None:
         self.queue = queue
         self.repository = repository
-        self.concurrency = max(1, concurrency)
+        self.concurrency = max(1, concurrency) if concurrency is not None else 2
         self.gpu_concurrency = max(1, gpu_concurrency)
+        self.download_concurrency = max(1, download_concurrency)
+        self.transcribe_concurrency = max(1, transcribe_concurrency)
+        self.analyze_concurrency = max(1, analyze_concurrency)
+        self.render_concurrency = max(1, render_concurrency)
         self.min_idle_recovery_seconds = min_idle_recovery_seconds
         self.gpu_semaphore = asyncio.Semaphore(self.gpu_concurrency)
         self.settings = settings or get_settings()
@@ -54,6 +63,19 @@ class WorkerPool:
         self.transcribe_use_case = transcribe_use_case
         self.analyze_use_case = analyze_use_case
         self.render_use_case = render_use_case
+
+        if staged is not None:
+            self.staged = staged
+        elif (
+            concurrency is not None
+            and download_concurrency == 2
+            and transcribe_concurrency == 1
+            and analyze_concurrency == 4
+            and render_concurrency == 1
+        ):
+            self.staged = False
+        else:
+            self.staged = True
 
         self.stop_event = asyncio.Event()
         self._worker_tasks: list[asyncio.Task[Any]] = []
@@ -76,25 +98,47 @@ class WorkerPool:
             event_service=self.event_service,
         )
 
-    async def _worker_loop(self, worker_index: int) -> None:
+    async def _worker_loop(self, worker_index: int, stage: str | None = None) -> None:
         """Continuous execution loop for an individual worker."""
-        worker_id = f"{self.queue.consumer_name}-{worker_index}"
-        worker = self.create_worker(worker_id=worker_id)
-        logger.info("worker_started", worker_id=worker_id)
+        if stage is not None:
+            worker_id = f"{self.queue.consumer_name}-{stage}-{worker_index}"
+            worker = self.create_worker(worker_id=worker_id)
+            logger.info("stage_worker_started", worker_id=worker_id, stage=stage)
 
-        while not self.stop_event.is_set():
-            try:
-                # Poll queue with 2 second timeout to frequently check stop_event
-                handled = await worker.process_one_job(timeout_seconds=2)
-                if not handled and not self.stop_event.is_set():
-                    await asyncio.sleep(0.1)
-            except asyncio.CancelledError:
-                break
-            except (RedisError, OSError, RuntimeError, ValueError) as e:
-                logger.error("worker_unexpected_error", worker_id=worker_id, error=str(e))
-                await asyncio.sleep(1.0)
+            while not self.stop_event.is_set():
+                try:
+                    handled = await worker.process_stage_job(stage, timeout_seconds=2)
+                    if not handled and not self.stop_event.is_set():
+                        await asyncio.sleep(0.1)
+                except asyncio.CancelledError:
+                    break
+                except (RedisError, OSError, RuntimeError, ValueError) as e:
+                    logger.error(
+                        "stage_worker_unexpected_error",
+                        worker_id=worker_id,
+                        stage=stage,
+                        error=str(e),
+                    )
+                    await asyncio.sleep(1.0)
 
-        logger.info("worker_stopped", worker_id=worker_id)
+            logger.info("stage_worker_stopped", worker_id=worker_id, stage=stage)
+        else:
+            worker_id = f"{self.queue.consumer_name}-{worker_index}"
+            worker = self.create_worker(worker_id=worker_id)
+            logger.info("worker_started", worker_id=worker_id)
+
+            while not self.stop_event.is_set():
+                try:
+                    handled = await worker.process_one_job(timeout_seconds=2)
+                    if not handled and not self.stop_event.is_set():
+                        await asyncio.sleep(0.1)
+                except asyncio.CancelledError:
+                    break
+                except (RedisError, OSError, RuntimeError, ValueError) as e:
+                    logger.error("worker_unexpected_error", worker_id=worker_id, error=str(e))
+                    await asyncio.sleep(1.0)
+
+            logger.info("worker_stopped", worker_id=worker_id)
 
     async def _heartbeat_loop(self) -> None:
         """Emits periodic worker heartbeats to Redis."""
@@ -115,12 +159,30 @@ class WorkerPool:
                 await asyncio.sleep(30.0)
                 if self.stop_event.is_set():
                     break
-                recovered = await self.queue.recover_pending_messages(
-                    min_idle_seconds=min_idle_recovery_seconds,
-                    count=5,
-                )
-                if recovered:
-                    logger.info("janitor_recovered_stalled_jobs", count=len(recovered))
+                if self.staged:
+                    for stage in ("download", "transcribe", "analyze", "render"):
+                        if hasattr(self.queue, "get_stage_stream_key") and hasattr(
+                            self.queue, "get_stage_group_name"
+                        ):
+                            recovered = await self.queue.recover_pending_messages(
+                                min_idle_seconds=min_idle_recovery_seconds,
+                                count=5,
+                                stream_key=self.queue.get_stage_stream_key(stage),
+                                group_name=self.queue.get_stage_group_name(stage),
+                            )
+                            if recovered:
+                                logger.info(
+                                    "janitor_recovered_stalled_stage_jobs",
+                                    stage=stage,
+                                    count=len(recovered),
+                                )
+                else:
+                    recovered = await self.queue.recover_pending_messages(
+                        min_idle_seconds=min_idle_recovery_seconds,
+                        count=5,
+                    )
+                    if recovered:
+                        logger.info("janitor_recovered_stalled_jobs", count=len(recovered))
             except asyncio.CancelledError:
                 break
             except (RedisError, OSError, RuntimeError, ValueError) as e:
@@ -128,16 +190,35 @@ class WorkerPool:
 
     async def start(self) -> None:
         """Starts all concurrent worker loops, heartbeats, and janitor monitoring."""
-        await self.queue.ensure_group_exists()
         self.stop_event.clear()
 
-        # Launch worker tasks
-        for i in range(self.concurrency):
-            task = asyncio.create_task(
-                self._worker_loop(worker_index=i + 1),
-                name=f"worker-{i + 1}",
-            )
-            self._worker_tasks.append(task)
+        if self.staged:
+            stages = [
+                ("download", self.download_concurrency),
+                ("transcribe", self.transcribe_concurrency),
+                ("analyze", self.analyze_concurrency),
+                ("render", self.render_concurrency),
+            ]
+            for stage_name, count in stages:
+                if hasattr(self.queue, "ensure_stage_group_exists"):
+                    try:
+                        await self.queue.ensure_stage_group_exists(stage_name)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("ensure_stage_group_error", stage=stage_name, error=str(exc))
+                for i in range(count):
+                    task = asyncio.create_task(
+                        self._worker_loop(worker_index=i + 1, stage=stage_name),
+                        name=f"worker-{stage_name}-{i + 1}",
+                    )
+                    self._worker_tasks.append(task)
+        else:
+            await self.queue.ensure_group_exists()
+            for i in range(self.concurrency):
+                task = asyncio.create_task(
+                    self._worker_loop(worker_index=i + 1),
+                    name=f"worker-{i + 1}",
+                )
+                self._worker_tasks.append(task)
 
         # Launch heartbeat & janitor tasks
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="worker-heartbeat")
@@ -145,7 +226,12 @@ class WorkerPool:
 
         logger.info(
             "worker_pool_started",
+            staged=self.staged,
             concurrency=self.concurrency,
+            download_concurrency=self.download_concurrency,
+            transcribe_concurrency=self.transcribe_concurrency,
+            analyze_concurrency=self.analyze_concurrency,
+            render_concurrency=self.render_concurrency,
             gpu_concurrency=self.gpu_concurrency,
             consumer_name=self.queue.consumer_name,
         )

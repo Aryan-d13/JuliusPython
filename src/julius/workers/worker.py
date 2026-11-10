@@ -18,7 +18,9 @@ from julius.application.use_cases.transcribe_audio import TranscribeAudioUseCase
 from julius.config.settings import Settings, get_settings
 from julius.core.logging import get_logger
 from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.models.clip import ClipCandidate
 from julius.domain.models.job import JobEntity, JobStatus
+from julius.domain.models.transcript import TranscriptEntity
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
 
 logger = get_logger(__name__)
@@ -205,6 +207,447 @@ class JobWorker:
                     log.debug("scratch_cleanup_error", error=str(cleanup_err))
 
         return True
+
+    async def process_stage_job(self, stage: str, timeout_seconds: int = 5) -> bool:
+        """Pulls a job message from a dedicated stage queue and processes it through that stage.
+
+        Returns:
+            True if a message was dequeued and handled (success, failure, or cancelled).
+            False if queue was empty on timeout.
+        """
+        dequeued = await self.queue.dequeue_stage_message(
+            stage=stage,
+            timeout_seconds=timeout_seconds,
+            min_idle_recovery_seconds=self.min_idle_recovery_seconds,
+        )
+        if dequeued is None:
+            return False
+
+        msg_id, job_id, retry_count = dequeued
+        log = logger.bind(worker_id=self.worker_id, stage=stage, job_id=job_id, retry_count=retry_count)
+        log.info("worker_picked_up_stage_job", message_id=msg_id)
+
+        # Acquire distributed lease lock per stage
+        lease_key = f"job:{stage}:{job_id}"
+        has_lease = await self.queue.acquire_lease(lease_key, ttl_seconds=600)
+        if not has_lease:
+            log.warning("could_not_acquire_stage_lease_skipping", lease_key=lease_key)
+            return False
+
+        heartbeat_task: asyncio.Task[None] | None = None
+
+        async def _lease_heartbeat_loop():
+            while True:
+                try:
+                    await asyncio.sleep(60)
+                    if hasattr(self.queue, "renew_lease"):
+                        renewed = await self.queue.renew_lease(lease_key, ttl_seconds=600)
+                        if not renewed:
+                            log.warning("lease_renewal_lost", lease_key=lease_key)
+                except asyncio.CancelledError:
+                    break
+                except Exception as hb_err:  # noqa: BLE001
+                    log.debug("lease_heartbeat_error", error=str(hb_err))
+
+        heartbeat_task = asyncio.create_task(_lease_heartbeat_loop())
+
+        scratch_dir = self.settings.temp_dir / f"job_{job_id}"
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            job = await self.repository.get_by_id(job_id)
+            if job is None:
+                log.warning("job_not_found_in_repository_dropping")
+                await self.queue.ack_stage_job(stage, msg_id)
+                return True
+
+            if job.status.is_terminal:
+                log.info("job_already_terminal_skipping", status=job.status.value)
+                await self.queue.ack_stage_job(stage, msg_id)
+                return True
+
+            if job.cancellation_requested:
+                job.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
+                await self.repository.update(job)
+                await self._emit_event(job, "CANCELLED")
+                await self.queue.ack_stage_job(stage, msg_id)
+                return True
+
+            # Dispatch to stage handler
+            if stage == "download":
+                await self._execute_download_stage(job=job, scratch_dir=scratch_dir, log=log)
+            elif stage == "transcribe":
+                await self._execute_transcribe_stage(job=job, scratch_dir=scratch_dir, log=log)
+            elif stage == "analyze":
+                await self._execute_analyze_stage(job=job, scratch_dir=scratch_dir, log=log)
+            elif stage == "render":
+                await self._execute_render_stage(job=job, scratch_dir=scratch_dir, log=log)
+            else:
+                raise ValueError(f"Unknown pipeline stage: {stage}")
+
+            # Success: acknowledge message from stage queue
+            await self.queue.ack_stage_job(stage, msg_id)
+            log.info("stage_job_completed_successfully", stage=stage)
+
+        except JobCancelledException as e:
+            log.info("stage_aborted_due_to_cancellation", stage=stage, reason=str(e))
+            current = await self.repository.get_by_id(job_id)
+            if current and not current.status.is_terminal:
+                current.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
+                await self.repository.update(current)
+                await self._emit_event(current, "CANCELLED")
+            await self.queue.ack_stage_job(stage, msg_id)
+
+        except Exception as exc:
+            log.exception("stage_execution_failed", stage=stage, error=str(exc))
+            current = await self.repository.get_by_id(job_id)
+            if current and not current.status.is_terminal:
+                current.mark_failed(
+                    error=str(exc),
+                    error_details={
+                        "error_type": type(exc).__name__,
+                        "error_message": str(exc),
+                        "worker_id": self.worker_id,
+                        "stage": stage,
+                        "retry_count": retry_count,
+                    },
+                )
+                await self.repository.update(current)
+                await self._emit_event(current, "FAILED", {"error": str(exc)})
+
+            await self.queue.ack_stage_job(stage, msg_id)
+
+        finally:
+            if heartbeat_task and not heartbeat_task.done():
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
+            await self.queue.release_lease(lease_key)
+            if self.cleanup_scratch and stage == "render" and scratch_dir.exists():
+                try:
+                    shutil.rmtree(scratch_dir, ignore_errors=True)
+                except OSError as cleanup_err:
+                    log.debug("scratch_cleanup_error", error=str(cleanup_err))
+
+        return True
+
+    async def _execute_download_stage(
+        self,
+        job: JobEntity,
+        scratch_dir: Path,
+        log: Any,
+    ) -> None:
+        """Executes media download, sets local_source_path, updates job, and enqueues to transcribe."""
+        target_source = job.source_url or job.local_source_path
+        if not target_source:
+            raise ValueError("Job has neither source_url nor local_source_path specified")
+
+        job.transition_to(
+            JobStatus.DOWNLOADING,
+            progress=0.05,
+            stage="Downloading source media",
+        )
+        await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
+        await self._check_cancellation(job)
+
+        if self.ingest_use_case is None:
+            raise RuntimeError("IngestAndPrepareAudioUseCase not configured on worker")
+
+        loop = asyncio.get_running_loop()
+        last_progress_time = 0.0
+
+        def _on_ingest_progress(stage_name: str, fraction: float, meta: dict | None = None):
+            nonlocal last_progress_time
+            now = time.monotonic()
+            if now - last_progress_time >= 0.5 or fraction >= 1.0:
+                last_progress_time = now
+                pct = int(fraction * 100)
+                job.stage_progress = round(0.05 + fraction * 0.15, 2)
+                job.current_stage = f"Downloading source media ({pct}%)"
+
+                download_payload = None
+                if meta:
+                    downloaded_mb = (
+                        round(meta.get("downloaded_bytes", 0) / (1024 * 1024), 1)
+                        if meta.get("downloaded_bytes")
+                        else 0.0
+                    )
+                    total_mb = (
+                        round(meta.get("total_bytes", 0) / (1024 * 1024), 1)
+                        if meta.get("total_bytes")
+                        else 0.0
+                    )
+                    speed_str = meta.get("speed_str") or meta.get("speed") or ""
+                    eta_str = meta.get("eta_str") or meta.get("eta") or ""
+                    download_payload = {
+                        "percent": pct,
+                        "downloaded_mb": downloaded_mb,
+                        "total_mb": total_mb,
+                        "speed": str(speed_str),
+                        "eta": str(eta_str),
+                        "stream_type": meta.get("stream_type"),
+                    }
+
+                async def _emit():
+                    try:
+                        await self._emit_event(
+                            job,
+                            "STAGE_PROGRESS",
+                            data={"download": download_payload} if download_payload else None,
+                        )
+                    except Exception as err:
+                        logger.debug("progress_emit_err", error=str(err))
+
+                try:
+                    asyncio.run_coroutine_threadsafe(_emit(), loop)
+                except Exception as loop_err:
+                    logger.debug("threadsafe_dispatch_err", error=str(loop_err))
+
+        ingest_result = await self.ingest_use_case.execute(
+            source=target_source,
+            job_id=job.id,
+            progress_callback=_on_ingest_progress,
+        )
+        await self._check_cancellation(job)
+        job.local_source_path = str(ingest_result.source_path)
+        job.media_metadata = ingest_result.probe.model_dump(mode="json")
+
+        job.transition_to(
+            JobStatus.TRANSCRIBING,
+            progress=0.25,
+            stage="Queued for Whisper transcription",
+        )
+        await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
+
+        await self.queue.enqueue_stage_job("transcribe", job.id)
+        log.info("stage_download_complete_enqueued_transcribe", job_id=job.id)
+
+    async def _execute_transcribe_stage(
+        self,
+        job: JobEntity,
+        scratch_dir: Path,
+        log: Any,
+    ) -> None:
+        """Executes speech-to-text with faster-whisper directly on source media, then enqueues to analyze."""
+        if not job.local_source_path:
+            raise ValueError(f"Job {job.id} has no local_source_path for transcription")
+
+        media_path = Path(job.local_source_path)
+        if not media_path.exists():
+            raise FileNotFoundError(f"Media file not found: {media_path}")
+
+        if job.status != JobStatus.TRANSCRIBING:
+            job.transition_to(
+                JobStatus.TRANSCRIBING,
+                progress=0.25,
+                stage="Transcribing speech with Whisper",
+            )
+        else:
+            job.stage_progress = 0.25
+            job.current_stage = "Transcribing speech with Whisper"
+        await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
+        await self._check_cancellation(job)
+
+        if self.transcribe_use_case is None:
+            raise RuntimeError("TranscribeAudioUseCase not configured on worker")
+
+        target_lang = None
+        if job.video_language and job.video_language.lower() != "auto":
+            target_lang = job.video_language.strip().lower()
+        elif self.settings.whisper_language and self.settings.whisper_language.lower() != "auto":
+            target_lang = self.settings.whisper_language.strip().lower()
+
+        async with self.gpu_semaphore:
+            transcribe_result = await self.transcribe_use_case.execute(
+                audio_path=media_path,
+                job_id=job.id,
+                language=target_lang,
+            )
+
+        await self._check_cancellation(job)
+        transcript_file = scratch_dir / "transcript.json"
+        transcript_file.write_text(
+            transcribe_result.transcript.model_dump_json(indent=2),
+            encoding="utf-8",
+        )
+        job.transcript_path = str(transcript_file)
+
+        job.transition_to(
+            JobStatus.ANALYZING,
+            progress=0.55,
+            stage="Queued for LLM viral clip analysis",
+        )
+        await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
+
+        await self.queue.enqueue_stage_job("analyze", job.id)
+        log.info("stage_transcribe_complete_enqueued_analyze", job_id=job.id)
+
+    async def _execute_analyze_stage(
+        self,
+        job: JobEntity,
+        scratch_dir: Path,
+        log: Any,
+    ) -> None:
+        """Executes Gemini LLM viral clip extraction, then enqueues to render or marks completed."""
+        transcript_path = (
+            Path(job.transcript_path)
+            if job.transcript_path
+            else (scratch_dir / "transcript.json")
+        )
+        if not transcript_path.exists():
+            raise FileNotFoundError(f"Transcript file not found: {transcript_path}")
+
+        if job.status != JobStatus.ANALYZING:
+            job.transition_to(
+                JobStatus.ANALYZING,
+                progress=0.55,
+                stage="Selecting viral clips with LLM",
+            )
+        else:
+            job.stage_progress = 0.55
+            job.current_stage = "Selecting viral clips with LLM"
+        await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
+        await self._check_cancellation(job)
+
+        if self.analyze_use_case is None:
+            raise RuntimeError("AnalyzeTranscriptUseCase not configured on worker")
+
+        analysis_result = await self.analyze_use_case.execute(
+            transcript_source=transcript_path,
+            job_id=job.id,
+            max_clips=job.target_clip_count or 5,
+            min_duration_seconds=job.min_clip_duration or 30.0,
+            max_duration_seconds=job.max_clip_duration or 60.0,
+        )
+        await self._check_cancellation(job)
+        job.clip_candidates = [c.model_dump(mode="json") for c in analysis_result.candidates]
+
+        if analysis_result.candidates:
+            job.transition_to(
+                JobStatus.RENDERING,
+                progress=0.75,
+                stage="Queued for video rendering",
+            )
+            await self.repository.update(job)
+            await self._emit_event(job, "STAGE_PROGRESS")
+
+            await self.queue.enqueue_stage_job("render", job.id)
+            log.info(
+                "stage_analyze_complete_enqueued_render",
+                job_id=job.id,
+                clips_count=len(analysis_result.candidates),
+            )
+        else:
+            log.info("no_clips_found_completing_job", job_id=job.id)
+            try:
+                job.transition_to(
+                    JobStatus.COMPLETED,
+                    progress=1.0,
+                    stage="Completed (no clips found)",
+                )
+            except ValueError:
+                job.transition_to(JobStatus.RENDERING, progress=0.85, stage="No clips found")
+                job.transition_to(
+                    JobStatus.COMPLETED, progress=1.0, stage="Completed (no clips found)"
+                )
+            await self.repository.update(job)
+            await self._emit_event(job, "COMPLETED", {"clips_count": 0})
+
+    async def _execute_render_stage(
+        self,
+        job: JobEntity,
+        scratch_dir: Path,
+        log: Any,
+    ) -> None:
+        """Renders 9:16 vertical clips with ASS subtitles & copy overlay, transitions to COMPLETED."""
+        if not job.local_source_path:
+            raise ValueError(f"Job {job.id} has no local_source_path for rendering")
+
+        source_video = Path(job.local_source_path)
+        if not source_video.exists():
+            raise FileNotFoundError(f"Media file not found: {source_video}")
+
+        transcript_path = (
+            Path(job.transcript_path)
+            if job.transcript_path
+            else (scratch_dir / "transcript.json")
+        )
+        if not transcript_path.exists():
+            raise FileNotFoundError(f"Transcript file not found: {transcript_path}")
+
+        transcript_entity = TranscriptEntity.model_validate_json(
+            transcript_path.read_text(encoding="utf-8")
+        )
+
+        if job.status != JobStatus.RENDERING:
+            job.transition_to(
+                JobStatus.RENDERING,
+                progress=0.75,
+                stage="Rendering vertical video clips",
+            )
+        else:
+            job.stage_progress = 0.75
+            job.current_stage = "Rendering vertical video clips"
+        await self.repository.update(job)
+        await self._emit_event(job, "STAGE_PROGRESS")
+        await self._check_cancellation(job)
+
+        rendered_outputs: list[dict[str, Any]] = []
+        clip_ids: list[str] = []
+
+        candidates = [ClipCandidate.model_validate(c) for c in job.clip_candidates]
+        if self.render_use_case is not None and candidates:
+            render_dir = scratch_dir / "renders"
+            render_dir.mkdir(parents=True, exist_ok=True)
+
+            for idx, candidate in enumerate(candidates):
+                await self._check_cancellation(job)
+
+                copy_text = None
+                if job.copy_language and job.copy_language.lower() not in (
+                    "none",
+                    "null",
+                    "false",
+                    "",
+                ):
+                    if job.copy_language.lower() == "hi":
+                        copy_text = candidate.pov_hi or candidate.pov_en
+                    else:
+                        copy_text = candidate.pov_en or candidate.hook
+
+                async with self.gpu_semaphore:
+                    render_result = await self.render_use_case.execute(
+                        source_video=source_video,
+                        clip=candidate,
+                        transcript=transcript_entity,
+                        output_dir=render_dir,
+                        copy_text=copy_text,
+                    )
+                rendered_outputs.append(render_result.model_dump(mode="json"))
+                clip_ids.append(render_result.clip_id)
+
+                progress_fraction = (idx + 1) / len(candidates)
+                job.stage_progress = round(0.75 + progress_fraction * 0.24, 2)
+                job.current_stage = f"Rendered clip {idx + 1}/{len(candidates)}"
+                await self.repository.update(job)
+                await self._emit_event(job, "STAGE_PROGRESS")
+
+        job.rendered_clips = rendered_outputs
+        job.clips = clip_ids
+        job.transition_to(
+            JobStatus.COMPLETED,
+            progress=1.0,
+            stage="All clips rendered successfully",
+        )
+        await self.repository.update(job)
+        await self._emit_event(job, "COMPLETED", {"clips_count": len(job.clips)})
 
     async def _execute_pipeline(
         self,

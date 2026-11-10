@@ -479,8 +479,20 @@ def render(
 
 @worker_app.command("start")
 def worker_start(
-    concurrency: int = typer.Option(
-        2, "--concurrency", "-c", help="Number of concurrent worker tasks"
+    download_workers: int = typer.Option(
+        2, "--download-workers", help="Concurrent download workers"
+    ),
+    transcribe_workers: int = typer.Option(
+        1, "--transcribe-workers", help="Concurrent Whisper transcription workers"
+    ),
+    analyze_workers: int = typer.Option(
+        4, "--analyze-workers", help="Concurrent Gemini analysis workers"
+    ),
+    render_workers: int = typer.Option(
+        1, "--render-workers", help="Concurrent video rendering workers"
+    ),
+    concurrency: int | None = typer.Option(
+        None, "--concurrency", "-c", help="Legacy overall concurrency fallback"
     ),
     gpu_concurrency: int = typer.Option(
         1, "--gpu-concurrency", "-g", help="Maximum concurrent GPU rendering tasks"
@@ -498,8 +510,8 @@ def worker_start(
 
     console.print(
         Panel(
-            f"[bold green]Starting Julius Worker Pool[/bold green]\n"
-            f"Concurrency: [cyan]{concurrency}[/cyan] | GPU Concurrency: [cyan]{gpu_concurrency}[/cyan]\n"
+            f"[bold green]Starting Julius Staged Worker Pool[/bold green]\n"
+            f"Stages: [cyan]download={download_workers}, transcribe={transcribe_workers}, analyze={analyze_workers}, render={render_workers}[/cyan]\n"
             f"Redis: [yellow]{actual_redis_url}[/yellow] | DB: [yellow]{actual_db_url}[/yellow]",
             title="Worker Daemon",
             border_style="green",
@@ -524,6 +536,10 @@ def worker_start(
         pool = WorkerPool(
             queue=queue,
             repository=repo,
+            download_concurrency=download_workers,
+            transcribe_concurrency=transcribe_workers,
+            analyze_concurrency=analyze_workers,
+            render_concurrency=render_workers,
             concurrency=concurrency,
             gpu_concurrency=gpu_concurrency,
             ingest_use_case=ingest_uc,
@@ -532,6 +548,7 @@ def worker_start(
             render_use_case=render_uc,
             settings=settings,
             event_service=event_service,
+            staged=True,
         )
 
         await pool.start()
