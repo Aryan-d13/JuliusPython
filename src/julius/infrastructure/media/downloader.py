@@ -10,6 +10,7 @@ import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import yt_dlp
 
@@ -156,33 +157,60 @@ class MediaDownloader:
 
         return dest_file
 
-    async def _download_url(
+    def _inspect_stream_type(self, d: dict[str, Any]) -> str:
+        """Determines if the active yt-dlp download hook payload represents video or audio stream."""
+        info = d.get("info_dict") or {}
+        vcodec = info.get("vcodec")
+        acodec = info.get("acodec")
+        if vcodec and vcodec != "none" and (not acodec or acodec == "none"):
+            return "video"
+        if acodec and acodec != "none" and (not vcodec or vcodec == "none"):
+            return "audio"
+        filename = d.get("filename") or ""
+        if ".f" in filename:
+            # yt-dlp format ids often have video vs audio tags
+            lower_name = filename.lower()
+            if "audio" in lower_name or "m4a" in lower_name:
+                return "audio"
+        return "video" if vcodec and vcodec != "none" else "unknown"
+
+    def _build_progress_hook(
         self,
-        url: str,
-        job_scratch: Path,
         progress_callback: Callable[..., None] | None,
-    ) -> Path:
-        # Validate URL against SSRF policy
-        try:
-            validate_remote_url(url, allow_private=False)
-        except SSRFProtectionError as ssrf_err:
-            raise NetworkDownloadError(f"URL rejected by security policy: {ssrf_err}") from ssrf_err
-
-        out_template = str(job_scratch / "source.%(ext)s")
-
-        def _progress_hook(d: dict):
+    ) -> Callable[[dict[str, Any]], None]:
+        """Constructs a yt-dlp progress hook with DASH dual-stream smoothing."""
+        def _progress_hook(d: dict[str, Any]) -> None:
             if not progress_callback:
                 return
-            if d.get("status") == "downloading":
+
+            def _emit(fraction: float, meta: dict[str, Any]) -> None:
+                try:
+                    progress_callback(fraction, meta)
+                except TypeError:
+                    try:
+                        progress_callback(fraction)
+                    except TypeError:
+                        progress_callback("INGESTING", fraction, meta)
+
+            status = d.get("status")
+            if status == "downloading":
+                stream_type = self._inspect_stream_type(d)
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 downloaded = d.get("downloaded_bytes") or 0
-                fraction = 0.0
+                raw_fraction = 0.0
                 if total > 0:
-                    fraction = min(1.0, max(0.0, downloaded / total))
+                    raw_fraction = min(1.0, max(0.0, downloaded / total))
                 elif d.get("fragment_count") and d.get("fragment_index"):
                     frag_count = d["fragment_count"] or 1
                     frag_index = d["fragment_index"] or 0
-                    fraction = min(1.0, max(0.0, frag_index / frag_count))
+                    raw_fraction = min(1.0, max(0.0, frag_index / frag_count))
+
+                if stream_type == "video":
+                    fraction = raw_fraction * 0.85
+                elif stream_type == "audio":
+                    fraction = 0.85 + (raw_fraction * 0.15)
+                else:
+                    fraction = raw_fraction
 
                 speed_val = d.get("speed")
                 speed_str = (
@@ -198,31 +226,54 @@ class MediaDownloader:
                 )
 
                 meta = {
+                    "stream_type": stream_type,
                     "downloaded_bytes": downloaded,
                     "total_bytes": total,
+                    "speed_bps": speed_val,
+                    "eta_seconds": eta_val,
+                    "stream_percent": round(downloaded / total * 100, 1) if total else round(raw_fraction * 100, 1),
                     "speed": speed_str,
                     "eta": eta_str,
                     "speed_str": speed_str,
                     "eta_str": eta_str,
                 }
-                try:
-                    progress_callback(fraction, meta)
-                except TypeError:
-                    progress_callback(fraction)
-            elif d.get("status") == "finished":
+                _emit(fraction, meta)
+
+            elif status == "finished":
+                stream_type = self._inspect_stream_type(d)
                 total = d.get("total_bytes") or d.get("downloaded_bytes") or 0
+                fraction = 0.85 if stream_type == "video" else 1.0
                 meta = {
+                    "stream_type": stream_type,
                     "downloaded_bytes": total,
                     "total_bytes": total,
+                    "speed_bps": None,
+                    "eta_seconds": 0,
+                    "stream_percent": 100.0,
                     "speed": "",
                     "eta": "00:00",
                     "speed_str": "",
                     "eta_str": "00:00",
                 }
-                try:
-                    progress_callback(1.0, meta)
-                except TypeError:
-                    progress_callback(1.0)
+                _emit(fraction, meta)
+
+        return _progress_hook
+
+    async def _download_url(
+        self,
+        url: str,
+        job_scratch: Path,
+        progress_callback: Callable[..., None] | None,
+    ) -> Path:
+        # Validate URL against SSRF policy
+        try:
+            validate_remote_url(url, allow_private=False)
+        except SSRFProtectionError as ssrf_err:
+            raise NetworkDownloadError(f"URL rejected by security policy: {ssrf_err}") from ssrf_err
+
+        out_template = str(job_scratch / "source.%(ext)s")
+
+        _progress_hook = self._build_progress_hook(progress_callback)
 
         format_spec = (
             f"bestvideo[height<={self.max_resolution_height}][ext=mp4]+bestaudio[ext=m4a]/"
