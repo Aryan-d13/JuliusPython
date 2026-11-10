@@ -90,8 +90,8 @@ async def submit_job(
                 id=job_id,
                 user_id=owner_id,
                 local_source_path=str(local_path),
-                status=JobStatus.QUEUED,
-                current_stage="QUEUED",
+                status=JobStatus.PENDING,
+                current_stage="Waiting for available worker...",
             )
         elif source_url:
             settings = getattr(request.app.state, "settings", None)
@@ -108,8 +108,8 @@ async def submit_job(
                 id=job_id,
                 user_id=owner_id,
                 source_url=valid_url,
-                status=JobStatus.QUEUED,
-                current_stage="QUEUED",
+                status=JobStatus.PENDING,
+                current_stage="Waiting for available worker...",
             )
         else:
             raise HTTPException(
@@ -153,18 +153,23 @@ async def submit_job(
             min_clip_duration=payload.min_clip_duration,
             max_clip_duration=payload.max_clip_duration,
             copy_language=payload.copy_language,
-            status=JobStatus.QUEUED,
-            current_stage="QUEUED",
+            status=JobStatus.PENDING,
+            current_stage="Waiting for available worker...",
         )
 
     # Persist and enqueue
     created_job = await repo.create(job)
-    await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    if hasattr(queue, "enqueue_stage_job"):
+        target_stage = "transcribe" if job.local_source_path else "download"
+        await queue.enqueue_stage_job(target_stage, job_id=created_job.id, priority=priority)
+    else:
+        await queue.enqueue_job(job_id=created_job.id, priority=priority)
+
     await event_service.publish_event(
         job_id=created_job.id,
         event_type="ENQUEUED",
         status=created_job.status.value,
-        current_stage="QUEUED",
+        current_stage="Waiting for available worker...",
         stage_progress=0.0,
     )
 
@@ -207,16 +212,20 @@ async def upload_job(
         min_clip_duration=min_clip_duration,
         max_clip_duration=max_clip_duration,
         copy_language=copy_language,
-        status=JobStatus.QUEUED,
-        current_stage="QUEUED",
+        status=JobStatus.PENDING,
+        current_stage="Waiting for available worker...",
     )
     created_job = await repo.create(job)
-    await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    if hasattr(queue, "enqueue_stage_job"):
+        await queue.enqueue_stage_job("transcribe", job_id=created_job.id, priority=priority)
+    else:
+        await queue.enqueue_job(job_id=created_job.id, priority=priority)
+
     await event_service.publish_event(
         job_id=created_job.id,
         event_type="ENQUEUED",
         status=created_job.status.value,
-        current_stage="QUEUED",
+        current_stage="Waiting for available worker...",
         stage_progress=0.0,
     )
     return JobResponse.from_entity(created_job)
@@ -240,18 +249,22 @@ async def list_jobs(
     """Retrieves paginated video processing jobs with optional status filter."""
     parsed_status: JobStatus | None = None
     if status_filter:
-        try:
-            parsed_status = JobStatus(status_filter.upper())
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": {
-                        "code": "INVALID_STATUS",
-                        "message": f"Invalid status: '{status_filter}'. Allowed: {[s.value for s in JobStatus]}",
-                    }
-                },
-            )
+        status_key = status_filter.upper()
+        if status_key in JobStatus.__members__:
+            parsed_status = JobStatus[status_key]
+        else:
+            try:
+                parsed_status = JobStatus(status_key)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "error": {
+                            "code": "INVALID_STATUS",
+                            "message": f"Invalid status: '{status_filter}'. Allowed: {[s.value for s in JobStatus]}",
+                        }
+                    },
+                )
 
     user_id = current_user.id if current_user else None
     jobs = await repo.list_jobs(status=parsed_status, user_id=user_id, limit=limit, offset=offset)
@@ -361,7 +374,13 @@ async def retry_job(
         ) from exc
 
     updated = await repo.update(job)
-    await queue.enqueue_job(job_id=updated.id, priority=0, retry_count=updated.retry_count)
+    if hasattr(queue, "enqueue_stage_job"):
+        target_stage = "transcribe" if updated.local_source_path else "download"
+        await queue.enqueue_stage_job(
+            target_stage, job_id=updated.id, priority=0, retry_count=updated.retry_count
+        )
+    else:
+        await queue.enqueue_job(job_id=updated.id, priority=0, retry_count=updated.retry_count)
     await event_service.publish_event(
         job_id=updated.id,
         event_type="REQUEUED",
