@@ -197,6 +197,8 @@ class SqliteJobRepository(IJobRepository):
             if model is None:
                 raise KeyError(f"Job with id {job.id} not found in database")
 
+            model.source_url = job.source_url
+            model.local_source_path = job.local_source_path
             model.status = job.status.value
             model.current_stage = job.current_stage
             model.stage_progress = job.stage_progress

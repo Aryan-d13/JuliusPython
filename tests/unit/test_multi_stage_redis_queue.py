@@ -106,7 +106,7 @@ async def test_dequeue_stage_message():
     assert msg_id == "1001-0"
     assert job_id == "job-456"
     assert retry_count == 1
-    queue.ensure_stage_group_exists.assert_awaited_once_with("analyze")
+    queue.ensure_stage_group_exists.assert_not_called()
     mock_client.xreadgroup.assert_awaited_once_with(
         groupname="julius:group:analyze",
         consumername=queue.consumer_name,

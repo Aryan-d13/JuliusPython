@@ -212,10 +212,14 @@ class RedisTaskQueue(ITaskQueue):
 
     def get_stage_stream_key(self, stage: str) -> str:
         """Returns the Redis stream key for a given processing stage."""
+        if self.stream_key != "julius:stream:jobs":
+            return f"{self.stream_key}:{stage}"
         return STAGE_STREAM_MAP.get(stage, f"julius:stream:{stage}")
 
     def get_stage_group_name(self, stage: str) -> str:
         """Returns the consumer group name for a given processing stage."""
+        if self.group_name != "julius:group:workers":
+            return f"{self.group_name}:{stage}"
         return STAGE_GROUP_MAP.get(stage, f"julius:group:{stage}")
 
     async def ensure_stage_group_exists(self, stage: str) -> None:
@@ -288,7 +292,6 @@ class RedisTaskQueue(ITaskQueue):
         Returns:
             Tuple of (message_id, job_id, retry_count) or None on timeout.
         """
-        await self.ensure_stage_group_exists(stage)
         stream_key = self.get_stage_stream_key(stage)
         group_name = self.get_stage_group_name(stage)
 

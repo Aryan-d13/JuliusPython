@@ -57,7 +57,7 @@ async def test_sse_stream_initial_snapshot(tmp_path):
     msg = await anext(gen)
     assert "event: SNAPSHOT" in msg
     assert "id: 1" in msg
-    assert '"status": "QUEUED"' in msg
+    assert ('"status": "PENDING"' in msg or '"status": "QUEUED"' in msg)
 
     await gen.aclose()
     await event_service.close()

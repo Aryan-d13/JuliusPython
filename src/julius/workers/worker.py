@@ -344,13 +344,14 @@ class JobWorker:
         if not target_source:
             raise ValueError("Job has neither source_url nor local_source_path specified")
 
-        job.transition_to(
-            JobStatus.DOWNLOADING,
-            progress=0.05,
-            stage="Downloading source media",
-        )
-        await self.repository.update(job)
-        await self._emit_event(job, "STAGE_PROGRESS")
+        if job.status != JobStatus.DOWNLOADING:
+            job.transition_to(
+                JobStatus.DOWNLOADING,
+                progress=0.05,
+                stage="Downloading source media",
+            )
+            await self.repository.update(job)
+            await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         if self.ingest_use_case is None:
@@ -663,13 +664,14 @@ class JobWorker:
         # -------------------------------------------------------------
         # STAGE 1: DOWNLOADING
         # -------------------------------------------------------------
-        job.transition_to(
-            JobStatus.DOWNLOADING,
-            progress=0.05,
-            stage="Downloading source media",
-        )
-        await self.repository.update(job)
-        await self._emit_event(job, "STAGE_PROGRESS")
+        if job.status != JobStatus.DOWNLOADING:
+            job.transition_to(
+                JobStatus.DOWNLOADING,
+                progress=0.05,
+                stage="Downloading source media",
+            )
+            await self.repository.update(job)
+            await self._emit_event(job, "STAGE_PROGRESS")
         await self._check_cancellation(job)
 
         if self.ingest_use_case is None:

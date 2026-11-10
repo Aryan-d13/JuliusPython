@@ -68,7 +68,7 @@ def test_prometheus_metrics_endpoint(tmp_path):
         # Validate Prometheus metric format and headers
         assert "# HELP julius_jobs_total" in body
         assert "# TYPE julius_jobs_total gauge" in body
-        assert 'julius_jobs_total{status="QUEUED"}' in body
+        assert ('julius_jobs_total{status="PENDING"}' in body or 'julius_jobs_total{status="QUEUED"}' in body)
         assert 'julius_jobs_total{status="COMPLETED"}' in body
 
         assert "# HELP julius_queue_tasks_total" in body

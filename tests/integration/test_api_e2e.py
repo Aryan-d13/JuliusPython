@@ -138,17 +138,22 @@ async def test_api_e2e_submit_process_stream_and_retrieve_results(tmp_path: Path
         assert submit_res.status_code == 201
         job_data = submit_res.json()
         job_id = job_data["id"]
-        assert job_data["status"] == "QUEUED"
+        assert job_data["status"] in ("PENDING", "QUEUED")
 
         # Step 2: Subscribe to SSE generator
         sse_gen = event_service.subscribe_sse_stream(job_id=job_id, repository=repo)
         snapshot_msg = await anext(sse_gen)
         assert "event: SNAPSHOT" in snapshot_msg
-        assert '"status": "QUEUED"' in snapshot_msg
+        assert ('"status": "PENDING"' in snapshot_msg or '"status": "QUEUED"' in snapshot_msg)
 
-        # Step 3: Run one execution cycle of worker
-        processed = await worker.process_one_job(timeout_seconds=5)
-        assert processed is True
+        # Step 3: Run execution cycle of worker
+        if hasattr(queue, "dequeue_stage_message"):
+            for stg in ("download", "transcribe", "analyze", "render"):
+                processed = await worker.process_stage_job(stage=stg, timeout_seconds=5)
+                assert processed is True
+        else:
+            processed = await worker.process_one_job(timeout_seconds=5)
+            assert processed is True
 
         # Step 4: Verify terminal state via API
         status_res = await client.get(f"/api/v1/jobs/{job_id}")

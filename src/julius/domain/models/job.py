@@ -27,6 +27,16 @@ class JobStatus(str, Enum):
     QUEUED = "PENDING"  # noqa: PIE796
     INGESTING = "DOWNLOADING"  # noqa: PIE796
 
+    @classmethod
+    def _missing_(cls, value: object) -> Any:
+        if isinstance(value, str):
+            val_upper = value.upper()
+            if val_upper == "QUEUED":
+                return cls.PENDING
+            if val_upper == "INGESTING":
+                return cls.DOWNLOADING
+        return None
+
     @property
     def is_terminal(self) -> bool:
         """Determines if the state is terminal (no further transitions permitted)."""

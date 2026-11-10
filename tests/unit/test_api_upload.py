@@ -38,7 +38,7 @@ def test_upload_job_success_multipart(tmp_path):
         assert res.status_code == 201
         body = res.json()
         assert body["id"] == "job-upload-test-001"
-        assert body["status"] == "QUEUED"
+        assert body["status"] in ("PENDING", "QUEUED")
         assert body["local_source_path"] is not None
 
         # Verify file is saved in temp/uploads directory
@@ -57,7 +57,7 @@ def test_submit_job_with_file_upload(tmp_path):
         res = client.post("/api/v1/jobs", files=files)
         assert res.status_code == 201
         body = res.json()
-        assert body["status"] == "QUEUED"
+        assert body["status"] in ("PENDING", "QUEUED")
         assert body["local_source_path"] is not None
         assert Path(body["local_source_path"]).exists()
 
