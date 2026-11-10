@@ -218,6 +218,33 @@ class WhisperEngine(ITranscriptionService):
             self.actual_compute_type = None
             gc.collect()
 
+    async def _validate_audio_file(self, resolved_path: Path) -> None:
+        if not resolved_path.exists():
+            raise FileNotFoundError(f"Audio file not found: {resolved_path}")
+
+        file_size = resolved_path.stat().st_size
+        if file_size == 0:
+            raise EmptyAudioError(f"Audio file is empty (0 bytes): {resolved_path}")
+
+        if file_size < 44:
+            raise CorruptedAudioError(
+                f"Audio file header is too small ({file_size} bytes): {resolved_path}"
+            )
+
+        valid_extensions = {
+            ".wav", ".mp4", ".m4a", ".mkv", ".webm", ".mov", ".flv", ".avi",
+            ".mp3", ".ogg", ".flac", ".aac"
+        }
+        if resolved_path.suffix.lower() in valid_extensions:
+            return
+
+        async with aiofiles.open(resolved_path, "rb") as f:
+            header = await f.read(4)
+            if header not in (b"RIFF", b"OggS", b"fLaC", b"\xff\xfb", b"\xff\xf3", b"FORM", b"\x1a\x45\xdf\xa3"):
+                raise CorruptedAudioError(
+                    f"Audio file does not have a recognized audio container header: {resolved_path}"
+                )
+
     async def transcribe(
         self,
         audio_path: Path,
@@ -226,32 +253,14 @@ class WhisperEngine(ITranscriptionService):
         """Transcribes normalized audio into a structured TranscriptEntity with word-level alignment.
 
         Args:
-            audio_path: Path to 16kHz mono WAV file.
+            audio_path: Path to audio file or media container (.mp4, .mkv, .wav, etc.).
             language: Optional language code ('en', 'hi') or None for automatic detection.
 
         Returns:
             TranscriptEntity with word timings and detected language metadata.
         """
         resolved_path = Path(audio_path).resolve()
-        if not resolved_path.exists():
-            raise FileNotFoundError(f"Audio file not found: {resolved_path}")
-
-        file_size = resolved_path.stat().st_size
-        if file_size == 0:
-            raise EmptyAudioError(f"Audio file is empty (0 bytes): {resolved_path}")
-
-        # Basic audio header sanity check
-        if file_size < 44:
-            raise CorruptedAudioError(
-                f"Audio file header is too small ({file_size} bytes): {resolved_path}"
-            )
-
-        async with aiofiles.open(resolved_path, "rb") as f:
-            header = await f.read(4)
-            if header not in (b"RIFF", b"OggS", b"fLaC", b"\xff\xfb", b"\xff\xf3", b"FORM"):
-                raise CorruptedAudioError(
-                    f"Audio file does not have a recognized audio container header: {resolved_path}"
-                )
+        await self._validate_audio_file(resolved_path)
 
         lang_arg = None if language in (None, "auto", "") else language.strip().lower()
 

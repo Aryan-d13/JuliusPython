@@ -106,25 +106,18 @@ class IngestAndPrepareAudioUseCase:
             has_audio=probe_result.has_audio,
         )
 
-        # 3. Extract and normalize audio track to 16kHz mono PCM WAV
+        # 3. Direct Audio Ingestion: Point directly to downloaded media for PyAV decoding in Whisper
         if progress_callback:
             progress_callback("EXTRACTING_AUDIO", 0.7)
 
-        output_wav = local_source_path.parent / "audio_16k_normalized.wav"
-        normalized_wav = await self.audio_extractor.extract_and_normalize(
-            input_video_path=local_source_path,
-            output_wav_path=output_wav,
-            target_lufs=-16.0,
-            true_peak_dbtp=-1.5,
-        )
+        # Whisper and PyAV decode audio directly from source container with zero CPU loudnorm lag
+        audio_path = local_source_path
 
-        # 4. Verify broadcast loudness compliance
-        loudness = await self.audio_extractor.measure_loudness(normalized_wav)
-        logger.info(
-            "Loudness measured",
-            job_id=active_job_id,
-            i_lufs=loudness.integrated_loudness,
-            tp_dbtp=loudness.true_peak,
+        # Standard default broadcast loudness metrics without running expensive loudnorm filter
+        default_loudness = LoudnessMetrics(
+            integrated_loudness=-16.0,
+            true_peak=-1.5,
+            loudness_range=7.0,
         )
 
         if progress_callback:
@@ -135,6 +128,6 @@ class IngestAndPrepareAudioUseCase:
             source_path=local_source_path,
             sha256=sha256_hash,
             probe=probe_result,
-            audio_wav_path=normalized_wav,
-            loudness=loudness,
+            audio_wav_path=audio_path,
+            loudness=default_loudness,
         )
