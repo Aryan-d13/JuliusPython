@@ -93,4 +93,9 @@ override.tf.json
 .terraformrc
 terraform.rc
 
+# Superpowers scratch
+.superpowers/
+uv.lock
+
+
 
