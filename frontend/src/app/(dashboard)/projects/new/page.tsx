@@ -10,9 +10,7 @@ import {
   Globe,
   FileVideo,
   X,
-  ArrowRight,
   AlertCircle,
-  CheckCircle2,
   Sparkles,
   Zap,
 } from "lucide-react";
@@ -33,7 +31,6 @@ const urlSchema = z.object({
       (url) => !url.includes("localhost") && !url.includes("127.0.0.1"),
       "Localhost URLs are prohibited for SSRF protection"
     ),
-  priority: z.number(),
 });
 
 type UrlFormValues = z.infer<typeof urlSchema>;
@@ -78,7 +75,6 @@ export default function NewProjectPage() {
     resolver: zodResolver(urlSchema),
     defaultValues: {
       source_url: "",
-      priority: 0,
     },
   });
 
@@ -163,7 +159,7 @@ export default function NewProjectPage() {
     try {
       const job = await jobsApi.submitJobUrl({
         source_url: values.source_url,
-        priority: values.priority,
+        priority: 0,
         video_language: videoLanguage,
         target_clip_count: targetClipCount,
         min_clip_duration: minDuration,
@@ -333,22 +329,8 @@ export default function NewProjectPage() {
                     />
                   </div>
                   <p className="text-[11px] text-[#64748B] mt-1.5">
-                    Full video will be streamed, normalized to EBU R128 (-16 LUFS), and transcribed.
+                    Full video will be streamed, transcribed with Whisper Turbo, and clipped into viral shorts.
                   </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                    Processing Priority
-                  </label>
-                  <select
-                    className="flex h-10 w-full rounded-lg border border-[#1E2638] bg-[#0F131D] px-3 py-2 text-xs text-[#F8FAFC] focus:border-indigo-500/60 focus:outline-none"
-                    {...register("priority", { valueAsNumber: true })}
-                  >
-                    <option value="0">Normal Priority (0)</option>
-                    <option value="5">High Priority (+5)</option>
-                    <option value="10">Urgent Priority (+10)</option>
-                  </select>
                 </div>
 
                 <Button

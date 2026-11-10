@@ -10,15 +10,13 @@ import {
   Clock,
   ArrowRight,
   Plus,
-  Play,
   TrendingUp,
-  AlertCircle,
   FileVideo,
   Globe,
 } from "lucide-react";
 import { useJobs } from "@/hooks/use-jobs";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { formatRelativeTime } from "@/lib/utils";
@@ -45,8 +43,9 @@ export default function DashboardOverviewPage() {
         return <Badge variant="destructive">Failed</Badge>;
       case "CANCELLED":
         return <Badge variant="secondary">Cancelled</Badge>;
+      case "PENDING":
       case "QUEUED":
-        return <Badge variant="warning">Queued</Badge>;
+        return <Badge variant="warning">Pending in Queue</Badge>;
       default:
         return (
           <Badge variant="default" className="animate-pulse">

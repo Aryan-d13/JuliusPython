@@ -14,7 +14,6 @@ import {
   Globe,
   ChevronLeft,
   ChevronRight,
-  Filter,
 } from "lucide-react";
 import { useJobs, useCancelJob, useRetryJob } from "@/hooks/use-jobs";
 import { Button } from "@/components/ui/button";
@@ -82,8 +81,9 @@ export default function ProjectsPage() {
         return <Badge variant="destructive">Failed</Badge>;
       case "CANCELLED":
         return <Badge variant="secondary">Cancelled</Badge>;
+      case "PENDING":
       case "QUEUED":
-        return <Badge variant="warning">Queued</Badge>;
+        return <Badge variant="warning">Pending in Queue</Badge>;
       default:
         return (
           <Badge variant="default" className="animate-pulse">

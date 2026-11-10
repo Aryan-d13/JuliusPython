@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   Copy,
@@ -23,26 +23,23 @@ import {
 import { useJob, useJobResults, useCancelJob, useRetryJob } from "@/hooks/use-jobs";
 import { useJobEvents } from "@/hooks/use-job-events";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDuration, formatRelativeTime } from "@/lib/utils";
-import { ClipCandidate, JobStatus, RenderedClip } from "@/lib/api/types";
+import { JobStatus, RenderedClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 
-const STAGES = [
+const PIPELINE_STAGES = [
   { key: "DOWNLOADING", label: "Media Ingest", desc: "Download & probe source container" },
-  { key: "PREPARING_AUDIO", label: "Audio Normalization", desc: "16kHz mono & EBU R128 loudness" },
   { key: "TRANSCRIBING", label: "Whisper Turbo", desc: "Word-level timestamp alignments" },
-  { key: "ANALYZING", label: "Gemini Analysis", desc: "Hook scoring & boundary refinement" },
+  { key: "ANALYZING", label: "Gemini Analysis", desc: "Hook scoring & viral copy generation" },
   { key: "RENDERING", label: "Vertical Video Render", desc: "ASS karaoke subtitles & 9:16 layout" },
 ];
 
 export default function ProjectDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const jobId = Array.isArray(params?.id) ? params.id[0] : (params?.id as string);
 
   const { data: job, isLoading, refetch } = useJob(jobId);
@@ -54,15 +51,15 @@ export default function ProjectDetailPage() {
   });
 
   const getStageIndex = (status?: JobStatus | string | null): number => {
-    if (!status) return 0;
-    if (status === "COMPLETED") return 5;
-    if (status === "FAILED" || status === "CANCELLED") return -1;
+    if (!status) return -1;
+    if (status === "PENDING" || status === "QUEUED") return -1;
     if (status === "DOWNLOADING") return 0;
-    if (status === "PREPARING_AUDIO") return 1;
-    if (status === "TRANSCRIBING") return 2;
-    if (status === "ANALYZING") return 3;
-    if (status === "RENDERING") return 4;
-    return 0;
+    if (status === "TRANSCRIBING" || status === "PREPARING_AUDIO") return 1;
+    if (status === "ANALYZING") return 2;
+    if (status === "RENDERING") return 3;
+    if (status === "COMPLETED") return 4;
+    if (status === "FAILED" || status === "CANCELLED") return -1;
+    return -1;
   };
 
   // Compare job vs lastEvent to determine authoritative state:
@@ -98,19 +95,17 @@ export default function ProjectDetailPage() {
         )
       : job?.error_message ?? null;
 
-  // Fallback download progress parsing from activeStage string e.g. "Downloading source media (45%)"
-  const stageParsedPercent = activeStage?.match(/\((\d+)%\)/)?.[1];
   const downloadProgress =
-    (activeStatus === "DOWNLOADING" && lastEvent?.data?.download) ||
-    (activeStatus === "DOWNLOADING" && stageParsedPercent
+    (activeStatus === "DOWNLOADING" && lastEvent?.data?.download)
       ? {
-          percent: Number(stageParsedPercent),
-          downloaded_mb: 0,
-          total_mb: 0,
-          speed: "",
-          eta: "",
+          stream_type: lastEvent.data.download.stream_type || "video",
+          percent: Number(lastEvent.data.download.stream_percent ?? lastEvent.data.download.percent ?? 0),
+          downloaded_mb: lastEvent.data.download.downloaded_mb ?? 0,
+          total_mb: lastEvent.data.download.total_mb ?? 0,
+          speed: lastEvent.data.download.speed_str || lastEvent.data.download.speed || "",
+          eta: lastEvent.data.download.eta_str || lastEvent.data.download.eta || "",
         }
-      : null);
+      : null;
 
   const isCompleted = activeStatus === "COMPLETED" || job?.status === "COMPLETED";
 
@@ -274,7 +269,9 @@ export default function ProjectDetailPage() {
             <div>
               <CardTitle className="text-sm font-semibold">Autonomous Pipeline Telemetry</CardTitle>
               <p className="text-xs text-[#94A3B8] mt-0.5">
-                {activeStage || "Processing audio & video filters"}
+                {activeStatus === "PENDING" || activeStatus === "QUEUED"
+                  ? "Job Pending in Queue — Waiting for available worker..."
+                  : (activeStage || "Processing audio & video filters")}
               </p>
             </div>
             <div className="text-right">
@@ -290,8 +287,17 @@ export default function ProjectDetailPage() {
         </CardHeader>
 
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-            {STAGES.map((stage, idx) => {
+          {(activeStatus === "PENDING" || activeStatus === "QUEUED") && (
+            <div className="flex items-center gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs mb-4">
+              <div className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+              <span className="font-medium">
+                Job is Pending in Queue — Waiting for an available worker in the pool (First-Come, First-Served)
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            {PIPELINE_STAGES.map((stage, idx) => {
               const isPast = currentStageIndex > idx;
               const isCurrent = currentStageIndex === idx;
               const isPending = currentStageIndex < idx;
@@ -326,26 +332,22 @@ export default function ProjectDetailPage() {
                     <div className="mt-2.5 pt-2 border-t border-indigo-500/20 space-y-1.5">
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="font-semibold text-indigo-300">
-                          {downloadProgress.percent}%
+                          {downloadProgress.stream_type === "audio" ? "Audio Track" : "Video Stream"} ({downloadProgress.percent}%)
                         </span>
                         <span className="text-slate-400 font-mono text-[9px]">
                           {downloadProgress.downloaded_mb ?? 0}MB / {downloadProgress.total_mb ?? 0}MB
                         </span>
                       </div>
-                      <div className="w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
+                      <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
                         <div
-                          className="bg-indigo-500 h-1.5 rounded-full transition-all duration-300"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%`,
-                          }}
+                          className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-300 rounded-full"
+                          style={{ width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%` }}
                         />
                       </div>
-                      {(downloadProgress.speed || downloadProgress.eta) && (
-                        <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
-                          <span>{downloadProgress.speed || "Downloading..."}</span>
-                          {downloadProgress.eta && <span>ETA {downloadProgress.eta}</span>}
-                        </div>
-                      )}
+                      <div className="flex justify-between items-center text-[9px] text-slate-400">
+                        <span>{downloadProgress.speed || "Streaming..."}</span>
+                        <span>ETA: {downloadProgress.eta || "calculating..."}</span>
+                      </div>
                     </div>
                   )}
                 </div>
