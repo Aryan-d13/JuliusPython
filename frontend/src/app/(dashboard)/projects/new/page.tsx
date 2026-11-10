@@ -38,11 +38,26 @@ const urlSchema = z.object({
 
 type UrlFormValues = z.infer<typeof urlSchema>;
 
+const formatDurationLabel = (seconds: number): string => {
+  if (seconds <= 0) return "0s";
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+};
+
 export default function NewProjectPage() {
   const router = useRouter();
 
   // Tab State
   const [activeTab, setActiveTab] = React.useState("upload");
+
+  // AI Clip & Ingestion Parameters
+  const [videoLanguage, setVideoLanguage] = React.useState<string>("auto");
+  const [targetClipCount, setTargetClipCount] = React.useState<number>(5);
+  const [minDuration, setMinDuration] = React.useState<number>(30);
+  const [maxDuration, setMaxDuration] = React.useState<number>(60);
+  const [copyLanguage, setCopyLanguage] = React.useState<string>("en");
 
   // Local File Upload State
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
@@ -113,6 +128,11 @@ export default function NewProjectPage() {
     try {
       const job = await jobsApi.uploadJobFile(selectedFile, {
         priority: 0,
+        video_language: videoLanguage,
+        target_clip_count: targetClipCount,
+        min_clip_duration: minDuration,
+        max_clip_duration: maxDuration,
+        copy_language: copyLanguage,
         signal: abortControllerRef.current.signal,
         onProgress: (pct) => setUploadProgress(pct),
       });
@@ -144,6 +164,11 @@ export default function NewProjectPage() {
       const job = await jobsApi.submitJobUrl({
         source_url: values.source_url,
         priority: values.priority,
+        video_language: videoLanguage,
+        target_clip_count: targetClipCount,
+        min_clip_duration: minDuration,
+        max_clip_duration: maxDuration,
+        copy_language: copyLanguage,
       });
 
       toast.success("Video enqueued!", `Tracking job ${job.id}`);
@@ -339,6 +364,207 @@ export default function NewProjectPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* AI Extraction & Video Copy Options Card */}
+      <Card className="bg-[#0F131D] border-[#1E2638]">
+        <CardHeader className="pb-4 border-b border-[#1E2638]">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-indigo-400" />
+            <CardTitle className="text-sm font-semibold">AI Extraction & Video Copy Options</CardTitle>
+          </div>
+          <CardDescription className="text-xs">
+            Configure Faster-Whisper spoken language, clip target counts, duration boundaries, and overlay copy headlines.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-6 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* 1. Video Language (Faster-Whisper) */}
+            <div>
+              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
+                Video Spoken Language (Faster-Whisper)
+              </label>
+              <select
+                value={videoLanguage}
+                onChange={(e) => setVideoLanguage(e.target.value)}
+                className="flex h-10 w-full rounded-lg border border-[#1E2638] bg-[#141A28] px-3 py-2 text-xs text-[#F8FAFC] focus:border-indigo-500/60 focus:outline-none"
+              >
+                <option value="auto">Auto-Detect Language</option>
+                <option value="en">English (en)</option>
+                <option value="hi">Hindi (हिन्दी - hi)</option>
+                <option value="es">Spanish (Español)</option>
+                <option value="fr">French (Français)</option>
+                <option value="de">German (Deutsch)</option>
+                <option value="ja">Japanese (日本語)</option>
+                <option value="zh">Chinese (中文)</option>
+              </select>
+              <p className="text-[11px] text-[#64748B] mt-1.5">
+                Passed directly to Faster-Whisper so English is transcribed as English and Hindi in native Devanagari script.
+              </p>
+            </div>
+
+            {/* 2. Number of Clips */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-medium text-[#94A3B8]">
+                  Number of Clips Needed
+                </label>
+                <span className="text-xs font-bold font-mono text-indigo-400">
+                  {targetClipCount} {targetClipCount === 1 ? "clip" : "clips"}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-2">
+                {[1, 3, 5, 8, 10].map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() => setTargetClipCount(count)}
+                    className={`h-10 rounded-lg text-xs font-semibold border transition-all ${
+                      targetClipCount === count
+                        ? "border-indigo-500 bg-indigo-500/20 text-indigo-300"
+                        : "border-[#1E2638] bg-[#141A28] text-slate-400 hover:text-white hover:border-[#2E3B55]"
+                    }`}
+                  >
+                    {count} {count === 1 ? "Clip" : "Clips"}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-[#64748B] mt-1.5">
+                Gemini will identify and rank the top {targetClipCount} viral segments.
+              </p>
+            </div>
+          </div>
+
+          {/* 3. Duration Sliders: 0 to 60 minutes */}
+          <div className="rounded-xl border border-[#1E2638] bg-[#141A28]/60 p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-xs font-semibold text-white">Clip Duration Range (0 - 60 Minutes)</h4>
+                <p className="text-[11px] text-[#64748B] mt-0.5">
+                  Set minimum and maximum duration constraints for extracted viral shorts (up to 60 minutes).
+                </p>
+              </div>
+              <div className="rounded-full bg-indigo-500/10 border border-indigo-500/20 px-3 py-1 text-xs font-mono font-semibold text-indigo-400">
+                {formatDurationLabel(minDuration)} — {formatDurationLabel(maxDuration)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              {/* Min Duration Slider */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#94A3B8]">Min Duration</span>
+                  <span className="font-mono text-white font-medium">{formatDurationLabel(minDuration)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="3600"
+                  step="15"
+                  value={minDuration}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setMinDuration(val);
+                    if (val >= maxDuration) setMaxDuration(Math.min(3600, val + 15));
+                  }}
+                  className="w-full h-1.5 bg-[#1E2638] rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                />
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>0s</span>
+                  <span>60m</span>
+                </div>
+              </div>
+
+              {/* Max Duration Slider */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#94A3B8]">Max Duration</span>
+                  <span className="font-mono text-white font-medium">{formatDurationLabel(maxDuration)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="15"
+                  max="3600"
+                  step="15"
+                  value={maxDuration}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setMaxDuration(val);
+                    if (val <= minDuration) setMinDuration(Math.max(0, val - 15));
+                  }}
+                  className="w-full h-1.5 bg-[#1E2638] rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                />
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>15s</span>
+                  <span>60m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Copy Option & Language Selector */}
+          <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/5 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h4 className="text-xs font-semibold text-white flex items-center gap-2">
+                  <span>Viral Copy Video Overlay</span>
+                  <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full font-mono">
+                    POV Headline
+                  </span>
+                </h4>
+                <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">
+                  Choose whether to burn a viral POV headline on the video and select its language:
+                </p>
+              </div>
+
+              {/* Copy Option Selection Pills */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCopyLanguage("none")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    copyLanguage === "none"
+                      ? "border-red-500/50 bg-red-500/20 text-red-300 shadow-md shadow-red-500/10"
+                      : "border-[#1E2638] bg-[#141A28] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  No Copy (None)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCopyLanguage("en")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    copyLanguage === "en"
+                      ? "border-indigo-500 bg-indigo-500 text-white shadow-md shadow-indigo-500/20"
+                      : "border-[#1E2638] bg-[#141A28] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  English (pov_en)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCopyLanguage("hi")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    copyLanguage === "hi"
+                      ? "border-indigo-500 bg-indigo-500 text-white shadow-md shadow-indigo-500/20"
+                      : "border-[#1E2638] bg-[#141A28] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Hindi (pov_hi)
+                </button>
+              </div>
+            </div>
+
+            {/* Explanation box */}
+            <div className="pt-2 border-t border-indigo-500/10 text-[11px] text-slate-400 leading-relaxed">
+              <span className="font-semibold text-indigo-300">How Copy Works: </span>
+              Along with extracting each clip, Gemini crafts a punchy 5-6 word viral POV hook headline
+              (e.g., &ldquo;When diplomacy fails this happens&rdquo; or &ldquo;जब कूटनीति विफल हो जाती है&rdquo;).
+              If enabled (English or Hindi), this headline is permanently burned in a high-contrast banner at the top of the video to stop viewers from scrolling.
+              If &ldquo;No Copy&rdquo; is selected, only the video and karaoke subtitles are rendered.
+            </div>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

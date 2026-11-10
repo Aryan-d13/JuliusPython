@@ -74,6 +74,7 @@ class RenderClipUseCase:
         target_height: int = 1920,
         use_hardware_accel: bool = True,
         generate_subtitles: bool = True,
+        copy_text: str | None = None,
         progress_callback: Callable[[float], None] | None = None,
     ) -> RenderResult:
         """Executes clip rendering workflow."""
@@ -112,6 +113,7 @@ class RenderClipUseCase:
                 output_path=output_sub_path,
                 style=subtitle_style,
                 language=clip.language,
+                copy_text=copy_text,
             )
 
         # 2. Build RenderPlan

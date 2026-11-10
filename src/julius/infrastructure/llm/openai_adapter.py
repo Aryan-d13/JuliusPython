@@ -140,6 +140,7 @@ class OpenAISemanticAdapter(ISemanticAnalyzer):
         system_instruction = VIRAL_ANALYSIS_SYSTEM_PROMPT.format(
             min_duration=min_duration_seconds,
             max_duration=max_duration_seconds,
+            top_n=max_clips,
             max_clips=max_clips,
         )
 
@@ -183,6 +184,8 @@ class OpenAISemanticAdapter(ISemanticAnalyzer):
                 duration=duration,
                 title=raw.title.strip(),
                 hook=raw.hook.strip(),
+                pov_en=getattr(raw, "pov_en", "").strip(),
+                pov_hi=getattr(raw, "pov_hi", "").strip(),
                 summary=raw.summary.strip(),
                 virality_score=raw.virality_score,
                 completeness_score=raw.completeness_score,

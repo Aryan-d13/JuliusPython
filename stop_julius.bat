@@ -19,10 +19,11 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8000 " ^| findstr "LISTENIN
     taskkill /F /PID %%a >nul 2>&1
 )
 
-REM 3. Terminate Julius Worker processes
-echo [*] Stopping Background Worker Pool...
+REM 3. Terminate Julius Worker & Python service processes
+echo [*] Stopping Background Worker Pool and API processes...
 taskkill /F /FI "WINDOWTITLE eq [Julius 3/4]*" >nul 2>&1
 taskkill /F /FI "WINDOWTITLE eq *julius worker*" >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*julius*worker*' -or $_.CommandLine -like '*uvicorn*julius.api.main*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 REM 4. Close associated command windows
 echo [*] Closing service console windows...

@@ -24,6 +24,12 @@ export function useJob(jobId: string) {
     queryKey: ["job", jobId],
     queryFn: () => jobsApi.getJob(jobId),
     enabled: Boolean(jobId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      // Auto-poll every 2 seconds if job is in active execution state or not yet loaded
+      if (!status) return 2000;
+      return !["COMPLETED", "FAILED", "CANCELLED"].includes(status) ? 2000 : false;
+    },
   });
 }
 

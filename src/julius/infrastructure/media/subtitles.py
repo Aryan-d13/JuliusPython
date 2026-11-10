@@ -27,6 +27,7 @@ class SubtitleGenerator:
         output_path: Path,
         style: SubtitleStyle | None = None,
         language: str = "en",
+        copy_text: str | None = None,
     ) -> Path:
         """Compiles word timings into an Advanced SubStation Alpha script file.
 
@@ -37,6 +38,7 @@ class SubtitleGenerator:
             output_path: Target path where the .ass file will be persisted.
             style: Optional typography configuration override.
             language: Language ISO code (e.g. en, hi, hinglish).
+            copy_text: Optional top hook copy / POV headline to overlay across the clip.
 
         Returns:
             Path to the written .ass file.
@@ -62,10 +64,13 @@ class SubtitleGenerator:
                 )
 
         # 2. Select font with Devanagari Unicode support when appropriate
-        is_hindi = language.lower() in ("hi", "hindi", "hinglish") or any(
-            "\u0900" <= c <= "\u097f" for w in clip_words for c in w.word
+        has_devanagari = (
+            any("\u0900" <= c <= "\u097f" for w in clip_words for c in w.word)
+            or (copy_text is not None and any("\u0900" <= c <= "\u097f" for c in copy_text))
         )
+        is_hindi = language.lower() in ("hi", "hindi", "hinglish") or has_devanagari
         font_family = "Nirmala UI, Arial, sans-serif" if is_hindi else active_style.font_name
+        copy_font = "Nirmala UI, Arial, sans-serif" if has_devanagari else "Montserrat, Arial, sans-serif"
 
         # 3. Assemble Header and Styles
         ass_lines = [
@@ -85,10 +90,26 @@ class SubtitleGenerator:
                 f"{active_style.outline_color},&H80000000,-1,0,0,0,100,100,0,0,1,"
                 f"{active_style.outline_width},{active_style.shadow_depth},2,40,40,{active_style.bottom_margin},1"
             ),
+        ]
+
+        if copy_text:
+            ass_lines.append(
+                f"Style: POVHeadline,{copy_font},52,&H00FFFFFF,&H00000000,&H00000000,&HB0000000,-1,0,0,0,100,100,0,0,3,10,0,8,60,60,200,1"
+            )
+
+        ass_lines.extend([
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-        ]
+        ])
+
+        clip_duration = max(1.0, clip_end - clip_start)
+        if copy_text:
+            clip_end_ass = self._format_ass_time(clip_duration)
+            clean_copy = copy_text.strip().replace("\n", " ")
+            ass_lines.append(
+                f"Dialogue: 2,0:00:00.00,{clip_end_ass},POVHeadline,,0,0,0,,{clean_copy}"
+            )
 
         if not clip_words:
             target_path.write_text("\n".join(ass_lines) + "\n", encoding="utf-8")

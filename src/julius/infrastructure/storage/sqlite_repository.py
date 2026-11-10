@@ -53,6 +53,11 @@ class JobModel(Base):
     user_id: Mapped[str | None] = mapped_column(sa.String(64), index=True, nullable=True)
     source_url: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     local_source_path: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    video_language: Mapped[str] = mapped_column(sa.String(16), default="auto", nullable=False)
+    target_clip_count: Mapped[int] = mapped_column(sa.Integer, default=5, nullable=False)
+    min_clip_duration: Mapped[float] = mapped_column(sa.Float, default=30.0, nullable=False)
+    max_clip_duration: Mapped[float] = mapped_column(sa.Float, default=60.0, nullable=False)
+    copy_language: Mapped[str] = mapped_column(sa.String(16), default="en", nullable=False)
     status: Mapped[str] = mapped_column(sa.String(32), nullable=False, index=True)
     current_stage: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     stage_progress: Mapped[float] = mapped_column(sa.Float, default=0.0, nullable=False)
@@ -130,6 +135,17 @@ class SqliteJobRepository(IJobRepository):
                 await conn.execute(sa.text("PRAGMA journal_mode=WAL;"))
                 await conn.execute(sa.text("PRAGMA synchronous=NORMAL;"))
                 await conn.execute(sa.text("PRAGMA busy_timeout=30000;"))
+                for col_stmt in (
+                    "ALTER TABLE jobs ADD COLUMN video_language VARCHAR(16) DEFAULT 'auto'",
+                    "ALTER TABLE jobs ADD COLUMN target_clip_count INTEGER DEFAULT 5",
+                    "ALTER TABLE jobs ADD COLUMN min_clip_duration FLOAT DEFAULT 30.0",
+                    "ALTER TABLE jobs ADD COLUMN max_clip_duration FLOAT DEFAULT 60.0",
+                    "ALTER TABLE jobs ADD COLUMN copy_language VARCHAR(16) DEFAULT 'en'",
+                ):
+                    try:
+                        await conn.execute(sa.text(col_stmt))
+                    except Exception:
+                        pass
         logger.info("sqlite_repository_initialized", status="tables_created_and_wal_enabled")
 
     async def create(self, job: JobEntity) -> JobEntity:
@@ -139,6 +155,11 @@ class SqliteJobRepository(IJobRepository):
             user_id=job.user_id,
             source_url=job.source_url,
             local_source_path=job.local_source_path,
+            video_language=job.video_language,
+            target_clip_count=job.target_clip_count,
+            min_clip_duration=job.min_clip_duration,
+            max_clip_duration=job.max_clip_duration,
+            copy_language=job.copy_language,
             status=job.status.value,
             current_stage=job.current_stage,
             stage_progress=job.stage_progress,
@@ -251,6 +272,11 @@ class SqliteJobRepository(IJobRepository):
             user_id=model.user_id,
             source_url=model.source_url,
             local_source_path=model.local_source_path,
+            video_language=getattr(model, "video_language", "auto") or "auto",
+            target_clip_count=getattr(model, "target_clip_count", 5) or 5,
+            min_clip_duration=getattr(model, "min_clip_duration", 30.0) or 30.0,
+            max_clip_duration=getattr(model, "max_clip_duration", 60.0) or 60.0,
+            copy_language=getattr(model, "copy_language", "en") or "en",
             status=JobStatus(model.status),
             current_stage=model.current_stage,
             stage_progress=model.stage_progress,

@@ -18,6 +18,8 @@ class ClipCandidate(BaseModel):
     )
     title: str = Field(..., min_length=1, description="Engaging title for the clip")
     hook: str = Field(..., min_length=1, description="Opening attention hook sentence")
+    pov_en: str = Field(default="", description="English viral POV hook headline (5-6 words, max 7 words)")
+    pov_hi: str = Field(default="", description="Hindi viral POV hook headline in Devanagari script (5-6 words, max 7 words)")
     virality_score: int = Field(
         ..., ge=1, le=100, description="Predicted virality retention score (1 to 100)"
     )

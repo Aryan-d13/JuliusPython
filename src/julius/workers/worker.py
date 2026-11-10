@@ -235,24 +235,41 @@ class JobWorker:
         loop = asyncio.get_running_loop()
         last_progress_time = 0.0
 
-        def _on_ingest_progress(stage_name: str, fraction: float):
+        def _on_ingest_progress(stage_name: str, fraction: float, meta: dict | None = None):
             nonlocal last_progress_time
             now = time.monotonic()
-            if now - last_progress_time >= 1.5 or fraction >= 1.0:
+            if now - last_progress_time >= 0.5 or fraction >= 1.0:
                 last_progress_time = now
                 pct = int(fraction * 100)
                 job.stage_progress = round(0.05 + fraction * 0.15, 2)
                 job.current_stage = f"Downloading source media ({pct}%)"
 
-                async def _save_and_emit():
+                download_payload = None
+                if meta:
+                    downloaded_mb = round(meta.get("downloaded_bytes", 0) / (1024 * 1024), 1) if meta.get("downloaded_bytes") else 0.0
+                    total_mb = round(meta.get("total_bytes", 0) / (1024 * 1024), 1) if meta.get("total_bytes") else 0.0
+                    speed_str = meta.get("speed_str") or meta.get("speed") or ""
+                    eta_str = meta.get("eta_str") or meta.get("eta") or ""
+                    download_payload = {
+                        "percent": pct,
+                        "downloaded_mb": downloaded_mb,
+                        "total_mb": total_mb,
+                        "speed": str(speed_str),
+                        "eta": str(eta_str),
+                    }
+
+                async def _emit():
                     try:
-                        await self.repository.update(job)
-                        await self._emit_event(job, "STAGE_PROGRESS")
+                        await self._emit_event(
+                            job,
+                            "STAGE_PROGRESS",
+                            data={"download": download_payload} if download_payload else None,
+                        )
                     except Exception as err:
                         logger.debug("progress_emit_err", error=str(err))
 
                 try:
-                    asyncio.run_coroutine_threadsafe(_save_and_emit(), loop)
+                    asyncio.run_coroutine_threadsafe(_emit(), loop)
                 except Exception as loop_err:
                     logger.debug("threadsafe_dispatch_err", error=str(loop_err))
 
@@ -264,6 +281,7 @@ class JobWorker:
         await self._check_cancellation(job)
         job.local_source_path = str(ingest_result.source_path)
         job.media_metadata = ingest_result.probe.model_dump(mode="json")
+        await self.repository.update(job)
 
         # -------------------------------------------------------------
         # STAGE 2: PREPARING_AUDIO
@@ -292,11 +310,17 @@ class JobWorker:
         if self.transcribe_use_case is None:
             raise RuntimeError("TranscribeAudioUseCase not configured on worker")
 
+        target_lang = None
+        if job.video_language and job.video_language.lower() != "auto":
+            target_lang = job.video_language.strip().lower()
+        elif self.settings.whisper_language and self.settings.whisper_language.lower() != "auto":
+            target_lang = self.settings.whisper_language.strip().lower()
+
         async with self.gpu_semaphore:
             transcribe_result = await self.transcribe_use_case.execute(
                 audio_path=ingest_result.audio_wav_path,
                 job_id=job.id,
-                language=self.settings.whisper_language,
+                language=target_lang,
             )
 
         await self._check_cancellation(job)
@@ -327,6 +351,9 @@ class JobWorker:
         analysis_result = await self.analyze_use_case.execute(
             transcript_source=transcribe_result.transcript,
             job_id=job.id,
+            max_clips=job.target_clip_count or 5,
+            min_duration_seconds=job.min_clip_duration or 30.0,
+            max_duration_seconds=job.max_clip_duration or 60.0,
         )
         await self._check_cancellation(job)
         job.clip_candidates = [c.model_dump(mode="json") for c in analysis_result.candidates]
@@ -354,12 +381,22 @@ class JobWorker:
 
             for candidate in analysis_result.candidates:
                 await self._check_cancellation(job)
+
+                # Select copy overlay text according to user's selected copy_language
+                copy_text = None
+                if job.copy_language and job.copy_language.lower() not in ("none", "null", "false", ""):
+                    if job.copy_language.lower() == "hi":
+                        copy_text = candidate.pov_hi or candidate.pov_en
+                    else:
+                        copy_text = candidate.pov_en or candidate.hook
+
                 async with self.gpu_semaphore:
                     render_result = await self.render_use_case.execute(
                         source_video=ingest_result.source_path,
                         clip=candidate,
                         transcript=transcribe_result.transcript,
                         output_dir=render_dir,
+                        copy_text=copy_text,
                     )
                 rendered_outputs.append(render_result.model_dump(mode="json"))
                 clip_ids.append(render_result.clip_id)

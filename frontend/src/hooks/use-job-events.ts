@@ -34,6 +34,8 @@ export function useJobEvents({
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttemptsRef = useRef<number>(0);
   const lastEventIdRef = useRef<string | null>(null);
+  const initialJobRef = useRef<Job | null | undefined>(initialJob);
+  initialJobRef.current = initialJob;
 
   const isTerminal = (status?: JobStatus): boolean => {
     return status === "COMPLETED" || status === "FAILED" || status === "CANCELLED";
@@ -60,13 +62,17 @@ export function useJobEvents({
         const freshJob = await jobsApi.getJob(jobId);
         queryClient.setQueryData<Job>(["job", jobId], freshJob);
         if (isTerminal(freshJob.status)) {
-          if (pollingIntervalRef.current) clearInterval(pollingIntervalRef.current);
+          if (pollingIntervalRef.current) {
+            clearInterval(pollingIntervalRef.current);
+            pollingIntervalRef.current = null;
+          }
           setConnectionStatus("closed");
+          queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
         }
       } catch (err) {
         console.error("Status polling failed:", err);
       }
-    }, 3000);
+    }, 2500);
   }, [jobId, queryClient]);
 
   // Connect to SSE stream
@@ -74,7 +80,7 @@ export function useJobEvents({
     if (!jobId || !enabled) return;
 
     // Do not connect if already in terminal state
-    const currentJob = queryClient.getQueryData<Job>(["job", jobId]) || initialJob;
+    const currentJob = queryClient.getQueryData<Job>(["job", jobId]) || initialJobRef.current;
     if (currentJob && isTerminal(currentJob.status)) {
       setConnectionStatus("closed");
       return;
@@ -99,7 +105,7 @@ export function useJobEvents({
         reconnectAttemptsRef.current = 0;
       };
 
-      es.onmessage = (event) => {
+      const handleEventMessage = (event: MessageEvent) => {
         try {
           if (event.lastEventId) {
             lastEventIdRef.current = event.lastEventId;
@@ -111,18 +117,28 @@ export function useJobEvents({
           // Reactively sync Job in React Query cache
           updateJobCache((prev) => ({
             ...prev,
-            status: parsed.status,
+            status: parsed.status || prev.status,
             current_stage: parsed.current_stage || prev.current_stage,
-            stage_progress: parsed.stage_progress,
+            stage_progress:
+              typeof parsed.stage_progress === "number"
+                ? parsed.stage_progress
+                : prev.stage_progress,
             error_message:
               parsed.status === "FAILED"
-                ? String(parsed.details?.error || prev.error_message || "Processing failed")
+                ? String(
+                    parsed.data?.error ||
+                    parsed.data?.error_message ||
+                    parsed.details?.error ||
+                    prev.error_message ||
+                    "Processing failed"
+                  )
                 : prev.error_message,
           }));
 
-          // If job reached terminal state, close stream cleanly
-          if (isTerminal(parsed.status)) {
+          // If job reached terminal state or stream ended, close stream cleanly
+          if (isTerminal(parsed.status) || parsed.event_type === "END") {
             es.close();
+            eventSourceRef.current = null;
             setConnectionStatus("closed");
             // Invalidate queries so clip results load immediately
             queryClient.invalidateQueries({ queryKey: ["job", jobId] });
@@ -134,24 +150,56 @@ export function useJobEvents({
         }
       };
 
-      es.onerror = () => {
+      es.onmessage = handleEventMessage;
+      const EVENT_TYPES = [
+        "SNAPSHOT",
+        "STAGE_PROGRESS",
+        "STAGE_COMPLETED",
+        "STATUS_CHANGE",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED",
+        "ENQUEUED",
+        "REQUEUED",
+        "ERROR",
+        "END",
+      ];
+      EVENT_TYPES.forEach((type) => {
+        es.addEventListener(type, handleEventMessage as EventListener);
+      });
+
+      es.onerror = async () => {
         es.close();
         eventSourceRef.current = null;
-        reconnectAttemptsRef.current += 1;
 
-        if (reconnectAttemptsRef.current > 4) {
-          // Fallback to active polling after 4 failed attempts
+        // Verify with REST API whether job has reached a terminal state
+        try {
+          const freshJob = await jobsApi.getJob(jobId);
+          queryClient.setQueryData<Job>(["job", jobId], freshJob);
+          if (isTerminal(freshJob.status)) {
+            setConnectionStatus("closed");
+            queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
+            queryClient.invalidateQueries({ queryKey: ["jobs"] });
+            return;
+          }
+        } catch {
+          // ignore error and proceed to reconnect or polling
+        }
+
+        reconnectAttemptsRef.current += 1;
+        if (reconnectAttemptsRef.current > 3) {
+          // Fallback to active polling after 3 failed attempts
           startPollingFallback();
         } else {
           setConnectionStatus("reconnecting");
-          const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 8000);
+          const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 5000);
           reconnectTimeoutRef.current = setTimeout(connectSSE, delay);
         }
       };
     } catch {
       startPollingFallback();
     }
-  }, [jobId, enabled, initialJob, queryClient, updateJobCache, startPollingFallback]);
+  }, [jobId, enabled, queryClient, updateJobCache, startPollingFallback]);
 
   useEffect(() => {
     connectSSE();

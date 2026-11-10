@@ -75,7 +75,7 @@ class MediaDownloader:
         self,
         source: str,
         job_id: str,
-        progress_callback: Callable[[float], None] | None = None,
+        progress_callback: Callable[..., None] | None = None,
     ) -> tuple[Path, str]:
         """Ingests media from a local file or web URL into a unique job scratch directory.
 
@@ -160,7 +160,7 @@ class MediaDownloader:
         self,
         url: str,
         job_scratch: Path,
-        progress_callback: Callable[[float], None] | None,
+        progress_callback: Callable[..., None] | None,
     ) -> Path:
         # Validate URL against SSRF policy
         try:
@@ -171,19 +171,58 @@ class MediaDownloader:
         out_template = str(job_scratch / "source.%(ext)s")
 
         def _progress_hook(d: dict):
-            if d.get("status") == "downloading" and progress_callback:
+            if not progress_callback:
+                return
+            if d.get("status") == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 downloaded = d.get("downloaded_bytes") or 0
+                fraction = 0.0
                 if total > 0:
                     fraction = min(1.0, max(0.0, downloaded / total))
-                    progress_callback(fraction)
                 elif d.get("fragment_count") and d.get("fragment_index"):
                     frag_count = d["fragment_count"] or 1
                     frag_index = d["fragment_index"] or 0
                     fraction = min(1.0, max(0.0, frag_index / frag_count))
+
+                speed_val = d.get("speed")
+                speed_str = (
+                    f"{speed_val / (1024 * 1024):.1f} MB/s"
+                    if speed_val
+                    else (d.get("_speed_str", "").strip() or "")
+                )
+                eta_val = d.get("eta")
+                eta_str = (
+                    f"{int(eta_val) // 60:02d}:{int(eta_val) % 60:02d}"
+                    if eta_val is not None
+                    else (d.get("_eta_str", "").strip() or "")
+                )
+
+                meta = {
+                    "downloaded_bytes": downloaded,
+                    "total_bytes": total,
+                    "speed": speed_str,
+                    "eta": eta_str,
+                    "speed_str": speed_str,
+                    "eta_str": eta_str,
+                }
+                try:
+                    progress_callback(fraction, meta)
+                except TypeError:
                     progress_callback(fraction)
-            elif d.get("status") == "finished" and progress_callback:
-                progress_callback(1.0)
+            elif d.get("status") == "finished":
+                total = d.get("total_bytes") or d.get("downloaded_bytes") or 0
+                meta = {
+                    "downloaded_bytes": total,
+                    "total_bytes": total,
+                    "speed": "",
+                    "eta": "00:00",
+                    "speed_str": "",
+                    "eta_str": "00:00",
+                }
+                try:
+                    progress_callback(1.0, meta)
+                except TypeError:
+                    progress_callback(1.0)
 
         format_spec = (
             f"bestvideo[height<={self.max_resolution_height}][ext=mp4]+bestaudio[ext=m4a]/"

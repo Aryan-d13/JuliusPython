@@ -57,14 +57,14 @@ class IngestAndPrepareAudioUseCase:
         self,
         source: str,
         job_id: str | None = None,
-        progress_callback: Callable[[str, float], None] | None = None,
+        progress_callback: Callable[..., None] | None = None,
     ) -> IngestionResult:
         """Executes the ingestion and audio preparation workflow.
 
         Args:
             source: Local filesystem path or remote URL to video.
             job_id: Optional unique job identifier (auto-generated if omitted).
-            progress_callback: Optional callback receiving (stage_name, progress_fraction).
+            progress_callback: Optional callback receiving (stage_name, progress_fraction, [metadata]).
 
         Returns:
             IngestionResult containing paths, probe metadata, and loudness measurements.
@@ -74,11 +74,17 @@ class IngestAndPrepareAudioUseCase:
 
         # 1. Download / Ingest source
         if progress_callback:
-            progress_callback("INGESTING", 0.0)
+            try:
+                progress_callback("INGESTING", 0.0, None)
+            except TypeError:
+                progress_callback("INGESTING", 0.0)
 
-        def _on_download_progress(p: float):
+        def _on_download_progress(p: float, meta: dict | None = None):
             if progress_callback:
-                progress_callback("INGESTING", p)
+                try:
+                    progress_callback("INGESTING", p, meta)
+                except TypeError:
+                    progress_callback("INGESTING", p)
 
         local_source_path, sha256_hash = await self.downloader.ingest(
             source=source,

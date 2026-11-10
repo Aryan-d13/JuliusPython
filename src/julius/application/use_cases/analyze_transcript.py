@@ -124,6 +124,8 @@ class AnalyzeTranscriptUseCase:
             )
             provider_used = self.target_provider
             model_name = getattr(self.analyzer, "model_name", "unknown")
+            if not candidates:
+                raise ValueError("Semantic analyzer returned 0 candidates")
         except Exception as exc:
             settings = get_settings()
             candidates = None

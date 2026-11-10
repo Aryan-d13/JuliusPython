@@ -3,39 +3,45 @@
 Defines the exact schema enforced on Google Gemini and OpenAI structured outputs.
 """
 
-from pydantic import BaseModel, Field
+from typing import Any
+from pydantic import BaseModel, Field, model_validator
 
 
 class LLMClipCandidate(BaseModel):
     """Raw short-form clip candidate emitted by the semantic LLM."""
 
     title: str = Field(
-        ...,
-        min_length=3,
-        max_length=100,
-        description="Punchy, curiosity-inducing short-form video title (under 60 characters preferred)",
+        default="",
+        description="Punchy, curiosity-inducing short-form video title",
     )
     hook: str = Field(
-        ...,
-        min_length=5,
-        description="The opening 1-2 spoken sentences capturing immediate viewer attention in the first 3 seconds",
+        default="",
+        description="The opening spoken sentence or hook capturing viewer attention",
+    )
+    pov_en: str = Field(
+        default="",
+        description="Viral POV headline in English (5-6 words, hard max 7 words, no hashtags)",
+    )
+    pov_hi: str = Field(
+        default="",
+        description="Viral POV headline in natural conversational Hindi using Devanagari script (5-6 words, hard max 7 words, no hashtags)",
     )
     summary: str = Field(
-        ...,
-        description="2-3 sentence overview explaining what happens in this clip and the core takeaway",
+        default="",
+        description="Brief overview explaining what happens in this clip and the core takeaway",
     )
     start_time: float = Field(
-        ...,
+        default=0.0,
         ge=0.0,
         description="Approximate start timestamp in seconds from the provided transcript",
     )
     end_time: float = Field(
-        ...,
-        gt=0.0,
+        default=0.0,
+        ge=0.0,
         description="Approximate end timestamp in seconds from the provided transcript",
     )
     category: str = Field(
-        ...,
+        default="highlight",
         description="Primary content genre: story, opinion, revelation, education, humor, emotion, controversy, insight",
     )
     language: str = Field(
@@ -43,7 +49,7 @@ class LLMClipCandidate(BaseModel):
         description="Primary spoken language code (e.g. en, hi, hinglish)",
     )
     virality_score: int = Field(
-        ...,
+        default=85,
         ge=1,
         le=100,
         description="Editorial retention score from 1 to 100 based on hook strength, curiosity gap, and takeaway",
@@ -52,16 +58,43 @@ class LLMClipCandidate(BaseModel):
         default=8,
         ge=1,
         le=10,
-        description="Standalone completeness score from 1 (fragmented) to 10 (fully self-contained story/thought)",
+        description="Standalone completeness score from 1 to 10",
     )
     rationale: str = Field(
-        ...,
+        default="",
         description="Editorial justification detailing why viewers will watch this clip to completion",
     )
     tags: list[str] = Field(
-        default_factory=list,
-        description="3 to 5 targeted topic hashtags beginning with '#' (e.g. ['#ai', '#tech', '#story'])",
+        default_factory=lambda: ["#shorts", "#viral"],
+        description="3 to 5 targeted topic hashtags",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            # Normalize timestamps
+            if "start_time" not in data and "start" in data:
+                data["start_time"] = float(data["start"])
+            if "end_time" not in data and "end" in data:
+                data["end_time"] = float(data["end"])
+            # Normalize virality score
+            if "virality_score" not in data and "score" in data:
+                data["virality_score"] = int(data["score"])
+            # Normalize text / hook / title / reasoning
+            text_val = str(data.get("text") or "").strip()
+            reason_val = str(data.get("reasoning") or "").strip()
+            pov_en_val = str(data.get("pov_en") or "").strip()
+
+            if not data.get("title"):
+                data["title"] = pov_en_val or text_val[:50] or "Viral Moment"
+            if not data.get("hook"):
+                data["hook"] = pov_en_val or text_val[:80] or "Key Hook"
+            if not data.get("summary"):
+                data["summary"] = reason_val or text_val[:150] or pov_en_val
+            if not data.get("rationale"):
+                data["rationale"] = reason_val or "High viral retention"
+        return data
 
 
 class LLMSemanticAnalysisResponse(BaseModel):
@@ -79,3 +112,16 @@ class LLMSemanticAnalysisResponse(BaseModel):
         default="",
         description="Identified macro theme or topic of the recording",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_container(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"clips": data}
+        if isinstance(data, dict):
+            if "clips" not in data:
+                for key in ("candidates", "results", "segments", "data"):
+                    if key in data and isinstance(data[key], list):
+                        data["clips"] = data[key]
+                        break
+        return data

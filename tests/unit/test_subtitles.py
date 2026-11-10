@@ -151,3 +151,21 @@ def test_subtitle_generator_empty_words_produces_valid_empty_script(tmp_path: Pa
     assert "[Events]" in content
     # No dialogue lines
     assert "Dialogue:" not in content
+
+
+def test_subtitle_generator_with_copy_text(english_words: list[WordTiming], tmp_path: Path):
+    generator = SubtitleGenerator()
+    out_path = tmp_path / "copy_test.ass"
+
+    generator.generate_ass(
+        words=english_words,
+        clip_start=10.0,
+        clip_end=15.0,
+        output_path=out_path,
+        copy_text="When diplomacy fails this happens",
+    )
+
+    content = out_path.read_text(encoding="utf-8")
+    assert "Style: POVHeadline" in content
+    assert "Dialogue: 2,0:00:00.00," in content
+    assert "POVHeadline,,0,0,0,,When diplomacy fails this happens" in content

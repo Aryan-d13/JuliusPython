@@ -9,6 +9,7 @@ import json
 from uuid import uuid4
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from tenacity import (
     retry,
@@ -36,9 +37,48 @@ from julius.infrastructure.llm.prompts import (
     format_transcript_for_analysis,
 )
 from julius.infrastructure.llm.ranker import ClipRanker
-from julius.infrastructure.llm.schemas import LLMSemanticAnalysisResponse
+from julius.infrastructure.llm.schemas import (
+    LLMClipCandidate,
+    LLMSemanticAnalysisResponse,
+)
 
 logger = get_logger("julius.llm.gemini")
+
+CLIP_LIST_JSON_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "start": {"type": "number"},
+            "end": {"type": "number"},
+            "score": {"type": "integer"},
+            "reasoning": {"type": "string"},
+            "pov_en": {"type": "string"},
+            "pov_hi": {"type": "string"},
+            "text": {"type": "string"},
+        },
+        "required": ["start", "end", "score", "reasoning", "pov_en", "pov_hi", "text"],
+    },
+}
+
+
+def repair_json_string(text: str) -> str:
+    """Repairs markdown codeblocks and syntax anomalies using json_repair."""
+    if not text:
+        return "{}"
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        first_newline = cleaned.find("\n")
+        if first_newline != -1:
+            cleaned = cleaned[first_newline + 1 :]
+    if cleaned.endswith("```"):
+        cleaned = cleaned[:-3]
+    cleaned = cleaned.strip()
+    try:
+        import json_repair
+        return json_repair.repair_json(cleaned)
+    except Exception:
+        return cleaned
 
 
 class GeminiSemanticAdapter(ISemanticAnalyzer):
@@ -132,30 +172,57 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
             language=transcript.language,
         )
 
-        # 1. Partition into analytical chunks (preserves context for long recordings)
-        chunks = self.chunker.chunk_transcript(transcript)
         raw_candidates = []
-
         system_instruction = VIRAL_ANALYSIS_SYSTEM_PROMPT.format(
             min_duration=min_duration_seconds,
             max_duration=max_duration_seconds,
+            top_n=max_clips,
             max_clips=max_clips,
         )
 
-        for chunk in chunks:
-            user_prompt = format_transcript_for_analysis(
-                segments_text_with_timestamps=chunk.formatted_text,
-                min_duration=min_duration_seconds,
-                max_duration=max_duration_seconds,
-                max_clips=max_clips,
-                language_hint=transcript.language,
+        # High-Speed Full Context: If transcript has <= 2500 segments (~2 hours),
+        # evaluate the entire video in a single fast call (3-5s) instead of multi-chunk loops.
+        if len(transcript.segments) <= 2500:
+            formatted_segments = "\n".join(
+                f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}"
+                for seg in transcript.segments
             )
+            user_prompt = f"""TARGET CLIP DURATION: {min_duration_seconds:.0f} to {max_duration_seconds:.0f} seconds.
+PRIMARY DETECTED LANGUAGE: {transcript.language or 'auto'}
 
+Full Transcript:
+{transcript.full_text}
+
+Transcript Chunks with Timestamps:
+{formatted_segments}
+
+Your task is to identify the TOP {max_clips} most engaging segments suitable for a viral video.
+Remember:
+- Return exactly {max_clips} clips if possible.
+- Each clip MUST be between {min_duration_seconds:.0f}s and {max_duration_seconds:.0f}s.
+- Generate both "pov_en" (5-6 words, max 7) and "pov_hi" (in Devanagari script, 5-6 words, max 7) for every clip.
+"""
             chunk_response = await self._call_gemini_with_retry(
                 system_instruction=system_instruction,
                 user_prompt=user_prompt,
             )
             raw_candidates.extend(chunk_response.clips)
+        else:
+            # Fallback to chunker for extremely long recordings (> 2 hours)
+            chunks = self.chunker.chunk_transcript(transcript)
+            for chunk in chunks:
+                user_prompt = format_transcript_for_analysis(
+                    segments_text_with_timestamps=chunk.formatted_text,
+                    min_duration=min_duration_seconds,
+                    max_duration=max_duration_seconds,
+                    max_clips=max_clips,
+                    language_hint=transcript.language,
+                )
+                chunk_response = await self._call_gemini_with_retry(
+                    system_instruction=system_instruction,
+                    user_prompt=user_prompt,
+                )
+                raw_candidates.extend(chunk_response.clips)
 
         # 2. Align timestamps to authoritative transcript word/sentence boundaries
         aligner = ClipBoundaryAligner(transcript=transcript)
@@ -183,6 +250,8 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
                 duration=duration,
                 title=raw.title.strip(),
                 hook=raw.hook.strip(),
+                pov_en=getattr(raw, "pov_en", "").strip(),
+                pov_hi=getattr(raw, "pov_hi", "").strip(),
                 summary=raw.summary.strip(),
                 virality_score=raw.virality_score,
                 completeness_score=raw.completeness_score,
@@ -208,7 +277,7 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1.5, min=2, max=10),
-        retry=retry_if_exception_type((RateLimitError, TimeoutError)),
+        retry=retry_if_exception_type((RateLimitError, TimeoutError, genai_errors.ServerError)),
         reraise=True,
     )
     async def _call_gemini_with_retry(
@@ -221,7 +290,7 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 response_mime_type="application/json",
-                response_schema=LLMSemanticAnalysisResponse,
+                response_json_schema=CLIP_LIST_JSON_SCHEMA,
                 temperature=0.3,
             )
 
@@ -231,21 +300,41 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
                 config=config,
             )
 
-            if not response.text:
+            raw_text = (getattr(response, "text", "") or "").strip()
+            if not raw_text:
                 raise InvalidLlmResponseError("Gemini returned empty response text")
 
-            data = json.loads(response.text)
-            return LLMSemanticAnalysisResponse.model_validate(data)
+            # Repair JSON with json_repair to cleanly resolve unescaped quotes or unterminated strings
+            repaired = repair_json_string(raw_text)
+            try:
+                data = json.loads(repaired)
+            except Exception:
+                import json_repair
+                data = json_repair.loads(raw_text)
 
-        except (RateLimitError, TimeoutError):
-            raise
-        except MissingApiKeyError:
+            res = None
+            if isinstance(data, list):
+                res = LLMSemanticAnalysisResponse(
+                    clips=[LLMClipCandidate.model_validate(c) for c in data]
+                )
+            elif isinstance(data, dict):
+                res = LLMSemanticAnalysisResponse.model_validate(data)
+
+            if res is None or not res.clips:
+                raise InvalidLlmResponseError("Gemini returned zero clip candidates")
+
+            return res
+
+        except (RateLimitError, TimeoutError, MissingApiKeyError, InvalidLlmResponseError):
             raise
         except json.JSONDecodeError as exc:
             logger.error("Failed to decode JSON from Gemini response", error=str(exc))
             raise InvalidLlmResponseError(
                 f"Gemini output could not be parsed as JSON: {exc}"
             ) from exc
+        except genai_errors.ServerError as exc:
+            logger.warning("Gemini 5xx ServerError; retrying", error=str(exc))
+            raise
         except Exception as exc:
             err_msg = str(exc).lower()
             if "429" in err_msg or "quota" in err_msg or "rate limit" in err_msg:
@@ -254,5 +343,8 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
                     error=str(exc),
                 )
                 raise RateLimitError(f"Gemini rate limit exceeded: {exc}") from exc
+            if "503" in err_msg or "unavailable" in err_msg:
+                logger.warning("Gemini 503 unavailable; retrying", error=str(exc))
+                raise RateLimitError(f"Gemini service unavailable: {exc}") from exc
             logger.error("Unhandled Gemini API error", error=str(exc))
             raise SemanticAnalysisError(f"Gemini API request failed: {exc}") from exc

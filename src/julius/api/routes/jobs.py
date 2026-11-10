@@ -148,6 +148,11 @@ async def submit_job(
             id=job_id,
             user_id=owner_id,
             source_url=valid_url,
+            video_language=payload.video_language,
+            target_clip_count=payload.target_clip_count,
+            min_clip_duration=payload.min_clip_duration,
+            max_clip_duration=payload.max_clip_duration,
+            copy_language=payload.copy_language,
             status=JobStatus.QUEUED,
             current_stage="QUEUED",
         )
@@ -181,6 +186,11 @@ async def upload_job(
     event_service: Annotated[EventService, Depends(get_event_service)],
     custom_job_id: Annotated[str | None, Form()] = None,
     priority: Annotated[int, Form()] = 0,
+    video_language: Annotated[str, Form()] = "auto",
+    target_clip_count: Annotated[int, Form()] = 5,
+    min_clip_duration: Annotated[float, Form()] = 30.0,
+    max_clip_duration: Annotated[float, Form()] = 60.0,
+    copy_language: Annotated[str, Form()] = "en",
     current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
 ) -> JobResponse:
     """Streams a video file upload to disk, records a new job entity, and dispatches to queue."""
@@ -192,6 +202,11 @@ async def upload_job(
         id=job_id,
         user_id=current_user.id if current_user else None,
         local_source_path=str(local_path),
+        video_language=video_language,
+        target_clip_count=target_clip_count,
+        min_clip_duration=min_clip_duration,
+        max_clip_duration=max_clip_duration,
+        copy_language=copy_language,
         status=JobStatus.QUEUED,
         current_stage="QUEUED",
     )

@@ -130,6 +130,8 @@ class HeuristicSemanticAdapter(ISemanticAnalyzer):
                     duration=round(aligned_end - aligned_start, 2),
                     title=f"Highlight: {hook[:30]}...",
                     hook=hook,
+                    pov_en=" ".join(hook.split()[:6]) or "Key moment from video",
+                    pov_hi=" ".join(hook.split()[:6]) or "मुख्य वीडियो अंश",
                     virality_score=density_score,
                     rationale="Discovered via offline speech density & pacing analysis.",
                     category="highlight",

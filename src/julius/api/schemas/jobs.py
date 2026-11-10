@@ -14,6 +14,21 @@ class JobSubmitUrlRequest(BaseModel):
     source_url: str = Field(..., description="Publicly accessible video URL or YouTube URL")
     priority: int = Field(default=0, ge=-10, le=10, description="Task scheduling priority")
     custom_job_id: str | None = Field(default=None, description="Optional custom job identifier")
+    video_language: str = Field(
+        default="auto", description="Spoken language code for transcription (e.g. en, hi, auto)"
+    )
+    target_clip_count: int = Field(
+        default=5, ge=1, le=10, description="Target number of clips to generate"
+    )
+    min_clip_duration: float = Field(
+        default=30.0, ge=10.0, le=180.0, description="Minimum clip duration in seconds"
+    )
+    max_clip_duration: float = Field(
+        default=60.0, ge=15.0, le=300.0, description="Maximum clip duration in seconds"
+    )
+    copy_language: str = Field(
+        default="en", description="Language for generated video hook copy overlay ('en' or 'hi')"
+    )
 
 
 class JobResponse(BaseModel):
@@ -34,6 +49,11 @@ class JobResponse(BaseModel):
     local_source_path: str | None = Field(
         default=None, description="Path or indicator of ingested local media"
     )
+    video_language: str = Field(default="auto", description="Spoken language code for transcription")
+    target_clip_count: int = Field(default=5, description="Target number of clips to generate")
+    min_clip_duration: float = Field(default=30.0, description="Minimum clip duration in seconds")
+    max_clip_duration: float = Field(default=60.0, description="Maximum clip duration in seconds")
+    copy_language: str = Field(default="en", description="Language for generated video hook copy overlay")
     retry_count: int = Field(default=0, description="Retry attempt counter")
     max_retries: int = Field(default=3, description="Maximum permitted retries")
     cancellation_requested: bool = Field(
@@ -60,6 +80,11 @@ class JobResponse(BaseModel):
             stage_progress=job.stage_progress,
             source_url=job.source_url,
             local_source_path=job.local_source_path,
+            video_language=job.video_language,
+            target_clip_count=job.target_clip_count,
+            min_clip_duration=job.min_clip_duration,
+            max_clip_duration=job.max_clip_duration,
+            copy_language=job.copy_language,
             retry_count=job.retry_count,
             max_retries=job.max_retries,
             cancellation_requested=job.cancellation_requested,

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
 from fastapi.responses import StreamingResponse
 
 from julius.api.dependencies import get_repository
@@ -36,6 +36,7 @@ def get_event_service(settings: Annotated[Settings, Depends(get_settings)]) -> E
 async def stream_job_events(
     job_id: Annotated[str, Path(description="Target job identifier")],
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    last_event_id_query: Annotated[str | None, Query(alias="last_event_id")] = None,
     repository: Annotated[IJobRepository, Depends(get_repository)] = None,
     event_service: Annotated[EventService, Depends(get_event_service)] = None,
 ) -> StreamingResponse:
@@ -48,10 +49,12 @@ async def stream_job_events(
             detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},
         )
 
+    effective_last_event_id = last_event_id or last_event_id_query
+
     generator = event_service.subscribe_sse_stream(
         job_id=job_id,
         repository=repository,
-        last_event_id=last_event_id,
+        last_event_id=effective_last_event_id,
     )
 
     return StreamingResponse(

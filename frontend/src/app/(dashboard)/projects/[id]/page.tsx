@@ -46,16 +46,78 @@ export default function ProjectDetailPage() {
   const jobId = Array.isArray(params?.id) ? params.id[0] : (params?.id as string);
 
   const { data: job, isLoading, refetch } = useJob(jobId);
-  const { data: results, isLoading: isLoadingResults } = useJobResults(
-    jobId,
-    job?.status === "COMPLETED"
-  );
 
-  const { connectionStatus, reconnect } = useJobEvents({
+  const { connectionStatus, lastEvent, reconnect } = useJobEvents({
     jobId,
     initialJob: job,
     enabled: Boolean(jobId),
   });
+
+  const getStageIndex = (status?: JobStatus | string | null): number => {
+    if (!status) return 0;
+    if (status === "COMPLETED") return 5;
+    if (status === "FAILED" || status === "CANCELLED") return -1;
+    if (status === "DOWNLOADING") return 0;
+    if (status === "PREPARING_AUDIO") return 1;
+    if (status === "TRANSCRIBING") return 2;
+    if (status === "ANALYZING") return 3;
+    if (status === "RENDERING") return 4;
+    return 0;
+  };
+
+  // Compare job vs lastEvent to determine authoritative state:
+  // 1. If job entity is in terminal state (COMPLETED, FAILED, CANCELLED), job ALWAYS wins.
+  // 2. If job entity has advanced to a higher stage index than lastEvent, job wins.
+  // 3. Otherwise, if lastEvent is active and valid, use lastEvent for real-time sub-stage telemetry.
+  const jobStageIdx = getStageIndex(job?.status);
+  const eventStageIdx = getStageIndex(lastEvent?.status);
+  const isJobTerminal = ["COMPLETED", "FAILED", "CANCELLED"].includes(job?.status || "");
+  const useEvent =
+    Boolean(lastEvent) &&
+    !isJobTerminal &&
+    eventStageIdx >= jobStageIdx;
+
+  const activeStatus: JobStatus = (
+    useEvent ? (lastEvent?.status || job?.status || "QUEUED") : (job?.status || "QUEUED")
+  ) as JobStatus;
+
+  const activeStage: string | null = useEvent
+    ? (lastEvent?.current_stage ?? job?.current_stage ?? null)
+    : (job?.current_stage ?? lastEvent?.current_stage ?? null);
+
+  const activeProgress: number = useEvent
+    ? (typeof lastEvent?.stage_progress === "number" ? lastEvent.stage_progress : (job?.stage_progress ?? 0))
+    : (job?.stage_progress ?? (typeof lastEvent?.stage_progress === "number" ? lastEvent.stage_progress : 0));
+
+  const activeErrorMessage: string | null =
+    activeStatus === "FAILED"
+      ? String(
+          (useEvent ? lastEvent?.data?.error || lastEvent?.data?.error_message || lastEvent?.details?.error : null) ||
+          job?.error_message ||
+          "Processing failed"
+        )
+      : job?.error_message ?? null;
+
+  // Fallback download progress parsing from activeStage string e.g. "Downloading source media (45%)"
+  const stageParsedPercent = activeStage?.match(/\((\d+)%\)/)?.[1];
+  const downloadProgress =
+    (activeStatus === "DOWNLOADING" && lastEvent?.data?.download) ||
+    (activeStatus === "DOWNLOADING" && stageParsedPercent
+      ? {
+          percent: Number(stageParsedPercent),
+          downloaded_mb: 0,
+          total_mb: 0,
+          speed: "",
+          eta: "",
+        }
+      : null);
+
+  const isCompleted = activeStatus === "COMPLETED" || job?.status === "COMPLETED";
+
+  const { data: results, isLoading: isLoadingResults } = useJobResults(
+    jobId,
+    isCompleted
+  );
 
   const cancelMutation = useCancelJob();
   const retryMutation = useRetryJob();
@@ -80,19 +142,7 @@ export default function ProjectDetailPage() {
     toast.info("Hook copied", hook);
   };
 
-  const getStageIndex = (status?: JobStatus, currentStage?: string | null): number => {
-    if (!status) return 0;
-    if (status === "COMPLETED") return 5;
-    if (status === "FAILED" || status === "CANCELLED") return -1;
-    if (status === "DOWNLOADING") return 0;
-    if (status === "PREPARING_AUDIO") return 1;
-    if (status === "TRANSCRIBING") return 2;
-    if (status === "ANALYZING") return 3;
-    if (status === "RENDERING") return 4;
-    return 0;
-  };
-
-  const currentStageIndex = getStageIndex(job?.status, job?.current_stage);
+  const currentStageIndex = getStageIndex(activeStatus);
 
   if (isLoading && !job) {
     return (
@@ -123,7 +173,7 @@ export default function ProjectDetailPage() {
     );
   }
 
-  const isTerminal = job.status === "COMPLETED" || job.status === "FAILED" || job.status === "CANCELLED";
+  const isTerminal = activeStatus === "COMPLETED" || activeStatus === "FAILED" || activeStatus === "CANCELLED";
   const sourceTitle =
     job.source_url ||
     job.local_source_path?.split(/[\\/]/).pop() ||
@@ -202,7 +252,7 @@ export default function ProjectDetailPage() {
             </Button>
           )}
 
-          {job.status === "FAILED" && (
+          {activeStatus === "FAILED" && (
             <Button
               variant="secondary"
               size="sm"
@@ -224,18 +274,18 @@ export default function ProjectDetailPage() {
             <div>
               <CardTitle className="text-sm font-semibold">Autonomous Pipeline Telemetry</CardTitle>
               <p className="text-xs text-[#94A3B8] mt-0.5">
-                {job.current_stage || "Processing audio & video filters"}
+                {activeStage || "Processing audio & video filters"}
               </p>
             </div>
             <div className="text-right">
               <span className="text-sm font-bold text-indigo-400">
-                {Math.round(job.stage_progress * 100)}%
+                {Math.round(activeProgress * 100)}%
               </span>
               <p className="text-[10px] text-[#64748B]">Active Stage</p>
             </div>
           </div>
           <div className="mt-3">
-            <Progress value={Math.round(job.stage_progress * 100)} />
+            <Progress value={Math.round(activeProgress * 100)} />
           </div>
         </CardHeader>
 
@@ -245,7 +295,7 @@ export default function ProjectDetailPage() {
               const isPast = currentStageIndex > idx;
               const isCurrent = currentStageIndex === idx;
               const isPending = currentStageIndex < idx;
-              const isFailedStage = job.status === "FAILED" && currentStageIndex === idx;
+              const isFailedStage = activeStatus === "FAILED" && currentStageIndex === idx;
 
               return (
                 <div
@@ -271,19 +321,46 @@ export default function ProjectDetailPage() {
                   </div>
                   <h4 className="text-xs font-semibold text-white">{stage.label}</h4>
                   <p className="text-[10px] text-[#94A3B8] mt-1 leading-snug">{stage.desc}</p>
+
+                  {stage.key === "DOWNLOADING" && isCurrent && downloadProgress && (
+                    <div className="mt-2.5 pt-2 border-t border-indigo-500/20 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-indigo-300">
+                          {downloadProgress.percent}%
+                        </span>
+                        <span className="text-slate-400 font-mono text-[9px]">
+                          {downloadProgress.downloaded_mb ?? 0}MB / {downloadProgress.total_mb ?? 0}MB
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
+                        <div
+                          className="bg-indigo-500 h-1.5 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%`,
+                          }}
+                        />
+                      </div>
+                      {(downloadProgress.speed || downloadProgress.eta) && (
+                        <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
+                          <span>{downloadProgress.speed || "Downloading..."}</span>
+                          {downloadProgress.eta && <span>ETA {downloadProgress.eta}</span>}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
 
-          {job.error_message && (
+          {activeErrorMessage && (
             <div className="mt-6 rounded-xl border border-red-500/30 bg-red-500/10 p-4">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
                 <div>
                   <h5 className="text-xs font-semibold text-red-300">Pipeline Failure Detected</h5>
                   <p className="text-xs text-red-400/90 mt-1 leading-relaxed">
-                    {job.error_message}
+                    {activeErrorMessage}
                   </p>
                 </div>
               </div>
@@ -301,19 +378,29 @@ export default function ProjectDetailPage() {
               <span>Extracted Viral Clips</span>
             </h3>
             <p className="text-xs text-[#94A3B8]">
-              {job.status === "COMPLETED"
+              {isCompleted
                 ? `Ready for export: ${results?.rendered_clips?.length || 0} vertical clips with animated subtitles`
                 : "Clips will appear here automatically upon completion"}
             </p>
           </div>
         </div>
 
-        {job.status === "COMPLETED" && results?.rendered_clips && results.rendered_clips.length > 0 ? (
+        {isCompleted && isLoadingResults ? (
+          <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-12 text-center">
+            <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-400 mb-3" />
+            <h4 className="text-sm font-semibold text-white">Loading Rendered Clips</h4>
+            <p className="text-xs text-[#94A3B8] mt-1">
+              Synchronizing video renders, thumbnails, and viral copy...
+            </p>
+          </div>
+        ) : isCompleted && results?.rendered_clips && results.rendered_clips.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {results.rendered_clips.map((clip, index) => {
               const candidate = results.candidates?.find((c) => c.clip_id === clip.clip_id);
               const score = clip.virality_score || candidate?.virality_score || 85;
               const hook = clip.hook || candidate?.hook || "Engaging key moment";
+              const povEn = clip.pov_en || candidate?.pov_en;
+              const povHi = clip.pov_hi || candidate?.pov_hi;
               const summary = clip.summary || candidate?.summary || "";
               const category = candidate?.category || "Highlight";
               const duration = clip.duration || candidate?.duration || 30;
@@ -387,6 +474,39 @@ export default function ProjectDetailPage() {
                         </button>
                       </div>
 
+                      {(povEn || povHi) && (
+                        <div className="mt-2.5 rounded-lg border border-indigo-500/20 bg-indigo-500/10 p-2 space-y-1">
+                          {povEn && (
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-indigo-300">
+                                POV (EN): &ldquo;{povEn}&rdquo;
+                              </span>
+                              <button
+                                onClick={() => handleCopyHook(povEn)}
+                                className="text-[#64748B] hover:text-white p-0.5"
+                                title="Copy English POV"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                          {povHi && (
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-amber-300">
+                                POV (HI): &ldquo;{povHi}&rdquo;
+                              </span>
+                              <button
+                                onClick={() => handleCopyHook(povHi)}
+                                className="text-[#64748B] hover:text-white p-0.5"
+                                title="Copy Hindi POV"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {summary && (
                         <p className="mt-1.5 text-[11px] text-[#94A3B8] line-clamp-2 leading-relaxed">
                           {summary}
@@ -421,7 +541,7 @@ export default function ProjectDetailPage() {
               );
             })}
           </div>
-        ) : job.status === "COMPLETED" ? (
+        ) : isCompleted ? (
           <div className="rounded-2xl border border-[#1E2638] bg-[#0F131D] p-8 text-center text-xs text-[#94A3B8]">
             No clips were generated for this video.
           </div>
