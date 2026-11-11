@@ -61,6 +61,9 @@ export function useJobEvents({
       try {
         const freshJob = await jobsApi.getJob(jobId);
         queryClient.setQueryData<Job>(["job", jobId], freshJob);
+        if (freshJob.status === "RENDERING") {
+          queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
+        }
         if (isTerminal(freshJob.status)) {
           if (pollingIntervalRef.current) {
             clearInterval(pollingIntervalRef.current);
@@ -144,6 +147,10 @@ export function useJobEvents({
             queryClient.invalidateQueries({ queryKey: ["job", jobId] });
             queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
             queryClient.invalidateQueries({ queryKey: ["jobs"] });
+          } else if (parsed.event_type === "CLIP_RENDERED") {
+            // Real-time progressive delivery: immediately sync newly rendered clip
+            queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
+            queryClient.invalidateQueries({ queryKey: ["job", jobId] });
           }
         } catch (e) {
           console.error("Failed to parse SSE event message:", e);
@@ -156,6 +163,7 @@ export function useJobEvents({
         "STAGE_PROGRESS",
         "STAGE_COMPLETED",
         "STATUS_CHANGE",
+        "CLIP_RENDERED",
         "COMPLETED",
         "FAILED",
         "CANCELLED",

@@ -641,13 +641,26 @@ class JobWorker:
                         output_dir=render_dir,
                         copy_text=copy_text,
                     )
-                rendered_outputs.append(render_result.model_dump(mode="json"))
+                rendered_clip_data = render_result.model_dump(mode="json")
+                rendered_outputs.append(rendered_clip_data)
                 clip_ids.append(render_result.clip_id)
 
                 progress_fraction = (idx + 1) / len(candidates)
                 job.stage_progress = round(0.75 + progress_fraction * 0.24, 2)
                 job.current_stage = f"Rendered clip {idx + 1}/{len(candidates)}"
+                # Incrementally persist rendered clips to DB so frontend displays each one immediately
+                job.rendered_clips = list(rendered_outputs)
+                job.clips = list(clip_ids)
                 await self.repository.update(job)
+                await self._emit_event(
+                    job,
+                    "CLIP_RENDERED",
+                    {
+                        "clip": rendered_clip_data,
+                        "completed_clips": idx + 1,
+                        "total_clips": len(candidates),
+                    },
+                )
                 await self._emit_event(job, "STAGE_PROGRESS")
 
         job.rendered_clips = rendered_outputs
@@ -837,7 +850,7 @@ class JobWorker:
             render_dir = scratch_dir / "renders"
             render_dir.mkdir(parents=True, exist_ok=True)
 
-            for candidate in analysis_result.candidates:
+            for idx, candidate in enumerate(analysis_result.candidates):
                 await self._check_cancellation(job)
 
                 # Select copy overlay text according to user's selected copy_language
@@ -856,8 +869,27 @@ class JobWorker:
                         output_dir=render_dir,
                         copy_text=copy_text,
                     )
-                rendered_outputs.append(render_result.model_dump(mode="json"))
+                rendered_clip_data = render_result.model_dump(mode="json")
+                rendered_outputs.append(rendered_clip_data)
                 clip_ids.append(render_result.clip_id)
+
+                progress_fraction = (idx + 1) / len(analysis_result.candidates)
+                job.stage_progress = round(0.75 + progress_fraction * 0.24, 2)
+                job.current_stage = f"Rendered clip {idx + 1}/{len(analysis_result.candidates)}"
+                # Incrementally persist rendered clips to DB so frontend displays each one immediately
+                job.rendered_clips = list(rendered_outputs)
+                job.clips = list(clip_ids)
+                await self.repository.update(job)
+                await self._emit_event(
+                    job,
+                    "CLIP_RENDERED",
+                    {
+                        "clip": rendered_clip_data,
+                        "completed_clips": idx + 1,
+                        "total_clips": len(analysis_result.candidates),
+                    },
+                )
+                await self._emit_event(job, "STAGE_PROGRESS")
 
         job.rendered_clips = rendered_outputs
         job.clips = clip_ids

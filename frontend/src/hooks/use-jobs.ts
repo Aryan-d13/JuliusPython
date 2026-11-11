@@ -38,7 +38,11 @@ export function useJobResults(jobId: string, enabled = true) {
     queryKey: ["job-results", jobId],
     queryFn: () => jobsApi.getJobResults(jobId),
     enabled: Boolean(jobId) && enabled,
-    staleTime: 60 * 1000,
+    staleTime: 2 * 1000,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "RENDERING" ? 2500 : false;
+    },
   });
 }
 

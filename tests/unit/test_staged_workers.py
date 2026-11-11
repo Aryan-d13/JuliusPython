@@ -349,6 +349,89 @@ async def test_stage_render_worker_success(mock_queue, mock_repo, tmp_path, samp
 
 
 @pytest.mark.asyncio
+async def test_stage_render_worker_progressive_delivery(mock_queue, mock_repo, tmp_path, sample_transcript, sample_candidate):
+    source_file = tmp_path / "source.mp4"
+    source_file.write_bytes(b"dummy video data")
+
+    transcript_file = tmp_path / "transcript.json"
+    transcript_file.write_text(sample_transcript.model_dump_json(), encoding="utf-8")
+
+    candidate_2 = sample_candidate.model_copy(update={"clip_id": "clip-test-2", "hook": "Second viral hook"})
+
+    job = JobEntity(
+        id="job-rn-prog",
+        status=JobStatus.RENDERING,
+        local_source_path=str(source_file),
+        transcript_path=str(transcript_file),
+        clip_candidates=[
+            sample_candidate.model_dump(mode="json"),
+            candidate_2.model_dump(mode="json"),
+        ],
+    )
+    await mock_repo.create(job)
+
+    mock_queue.dequeue_stage_message.return_value = ("msg-prog-1", "job-rn-prog", 0)
+
+    render_uc = AsyncMock()
+    render_uc.execute.side_effect = [
+        RenderResult(
+            clip_id="clip-test-1",
+            video_path=tmp_path / "clip-test-1.mp4",
+            thumbnail_path=tmp_path / "thumb-1.webp",
+            duration=1.0,
+            width=1080,
+            height=1920,
+            render_time_seconds=0.5,
+            encoder_used="h264_nvenc",
+        ),
+        RenderResult(
+            clip_id="clip-test-2",
+            video_path=tmp_path / "clip-test-2.mp4",
+            thumbnail_path=tmp_path / "thumb-2.webp",
+            duration=1.2,
+            width=1080,
+            height=1920,
+            render_time_seconds=0.6,
+            encoder_used="h264_nvenc",
+        ),
+    ]
+
+    mock_event_service = AsyncMock()
+
+    worker = JobWorker(
+        worker_id="w-rn-prog",
+        queue=mock_queue,
+        repository=mock_repo,
+        render_use_case=render_uc,
+        event_service=mock_event_service,
+        settings=Settings(temp_dir=tmp_path),
+    )
+
+    handled = await worker.process_stage_job("render")
+    assert handled is True
+
+    # Verify event service received progressive CLIP_RENDERED events
+    clip_rendered_events = [
+        call for call in mock_event_service.publish_event.call_args_list
+        if call.kwargs.get("event_type") == "CLIP_RENDERED"
+    ]
+    assert len(clip_rendered_events) == 2
+    assert clip_rendered_events[0].kwargs["data"]["completed_clips"] == 1
+    assert clip_rendered_events[0].kwargs["data"]["total_clips"] == 2
+    assert clip_rendered_events[0].kwargs["data"]["clip"]["clip_id"] == "clip-test-1"
+
+    assert clip_rendered_events[1].kwargs["data"]["completed_clips"] == 2
+    assert clip_rendered_events[1].kwargs["data"]["total_clips"] == 2
+    assert clip_rendered_events[1].kwargs["data"]["clip"]["clip_id"] == "clip-test-2"
+
+    updated = await mock_repo.get_by_id("job-rn-prog")
+    assert updated.status == JobStatus.COMPLETED
+    assert len(updated.rendered_clips) == 2
+    assert updated.clips == ["clip-test-1", "clip-test-2"]
+    mock_queue.ack_stage_job.assert_awaited_once_with("render", "msg-prog-1")
+
+
+@pytest.mark.asyncio
 async def test_stage_worker_cancellation(mock_queue, mock_repo, tmp_path):
     job = JobEntity(
         id="job-cancel-staged",

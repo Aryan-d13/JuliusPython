@@ -419,8 +419,9 @@ async def get_job_results(
     )
 
 
-@router.get(
+@router.api_route(
     "/{job_id}/clips/{clip_id}/video",
+    methods=["GET", "HEAD"],
     summary="Stream rendered 9:16 vertical MP4 video",
 )
 async def stream_clip_video(
@@ -461,8 +462,9 @@ async def stream_clip_video(
     )
 
 
-@router.get(
+@router.api_route(
     "/{job_id}/clips/{clip_id}/thumbnail",
+    methods=["GET", "HEAD"],
     summary="Retrieve WebP thumbnail image",
 )
 async def stream_clip_thumbnail(

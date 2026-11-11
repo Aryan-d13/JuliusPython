@@ -108,10 +108,11 @@ export default function ProjectDetailPage() {
       : null;
 
   const isCompleted = activeStatus === "COMPLETED" || job?.status === "COMPLETED";
+  const isRendering = activeStatus === "RENDERING" || job?.status === "RENDERING";
 
   const { data: results, isLoading: isLoadingResults } = useJobResults(
     jobId,
-    isCompleted
+    isCompleted || isRendering
   );
 
   const cancelMutation = useCancelJob();
@@ -119,6 +120,7 @@ export default function ProjectDetailPage() {
 
   // Modal Video Player State
   const [selectedClip, setSelectedClip] = React.useState<RenderedClip | null>(null);
+  const [videoLoadError, setVideoLoadError] = React.useState(false);
   const [copiedId, setCopiedId] = React.useState(false);
   const [copiedHook, setCopiedHook] = React.useState<string | null>(null);
 
@@ -382,20 +384,14 @@ export default function ProjectDetailPage() {
             <p className="text-xs text-[#94A3B8]">
               {isCompleted
                 ? `Ready for export: ${results?.rendered_clips?.length || 0} vertical clips with animated subtitles`
-                : "Clips will appear here automatically upon completion"}
+                : isRendering && results?.rendered_clips && results.rendered_clips.length > 0
+                ? `Rendering in progress: ${results.rendered_clips.length} clip${results.rendered_clips.length > 1 ? "s" : ""} rendered so far — live streaming to feed`
+                : "Clips will appear here automatically as each finishes rendering"}
             </p>
           </div>
         </div>
 
-        {isCompleted && isLoadingResults ? (
-          <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-12 text-center">
-            <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-400 mb-3" />
-            <h4 className="text-sm font-semibold text-white">Loading Rendered Clips</h4>
-            <p className="text-xs text-[#94A3B8] mt-1">
-              Synchronizing video renders, thumbnails, and viral copy...
-            </p>
-          </div>
-        ) : isCompleted && results?.rendered_clips && results.rendered_clips.length > 0 ? (
+        {results?.rendered_clips && results.rendered_clips.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {results.rendered_clips.map((clip, index) => {
               const candidate = results.candidates?.find((c) => c.clip_id === clip.clip_id);
@@ -542,6 +538,31 @@ export default function ProjectDetailPage() {
                 </div>
               );
             })}
+
+            {/* Live Streaming Placeholder Card for the Next Clip being rendered */}
+            {!isCompleted && isRendering && (
+              <div className="group relative flex flex-col items-center justify-center rounded-2xl border border-dashed border-indigo-500/40 bg-indigo-500/5 p-6 text-center aspect-[9/16] max-h-[380px] shadow-lg">
+                <div className="h-12 w-12 rounded-full bg-indigo-600/20 flex items-center justify-center mb-3">
+                  <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+                </div>
+                <h4 className="text-sm font-semibold text-white">Rendering Next Clip</h4>
+                <p className="text-xs text-[#94A3B8] mt-1 max-w-[200px] leading-relaxed">
+                  Reframing to 9:16 vertical & burning animated subtitles...
+                </p>
+                <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-[10px] font-medium text-indigo-300 border border-indigo-500/20">
+                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 animate-ping" />
+                  Live Rendering
+                </span>
+              </div>
+            )}
+          </div>
+        ) : isCompleted && isLoadingResults ? (
+          <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-12 text-center">
+            <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-400 mb-3" />
+            <h4 className="text-sm font-semibold text-white">Loading Rendered Clips</h4>
+            <p className="text-xs text-[#94A3B8] mt-1">
+              Synchronizing video renders, thumbnails, and viral copy...
+            </p>
           </div>
         ) : isCompleted ? (
           <div className="rounded-2xl border border-[#1E2638] bg-[#0F131D] p-8 text-center text-xs text-[#94A3B8]">
@@ -552,7 +573,7 @@ export default function ProjectDetailPage() {
             <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-400 mb-3" />
             <h4 className="text-sm font-semibold text-white">Pipeline in Progress</h4>
             <p className="text-xs text-[#94A3B8] mt-1 max-w-sm mx-auto">
-              Julius is processing speech timestamps and rendering 9:16 vertical videos. Finished clips will appear here instantly.
+              Julius is processing speech timestamps and rendering 9:16 vertical videos. Finished clips will appear here one by one as they complete.
             </p>
           </div>
         )}
@@ -560,7 +581,13 @@ export default function ProjectDetailPage() {
 
       {/* Video Player Modal Dialog */}
       {selectedClip && (
-        <Dialog open={Boolean(selectedClip)} onOpenChange={() => setSelectedClip(null)}>
+        <Dialog
+          open={Boolean(selectedClip)}
+          onOpenChange={() => {
+            setSelectedClip(null);
+            setVideoLoadError(false);
+          }}
+        >
           <DialogHeader>
             <DialogTitle className="text-sm truncate">
               {selectedClip.hook || `Clip ${selectedClip.clip_id}`}
@@ -570,13 +597,22 @@ export default function ProjectDetailPage() {
           <div className="flex flex-col items-center">
             <div className="relative aspect-[9/16] w-full max-w-[320px] rounded-xl overflow-hidden bg-black shadow-2xl border border-[#263147]">
               <video
+                key={selectedClip.clip_id}
                 src={jobsApi.getClipVideoUrl(job.id, selectedClip.clip_id)}
                 controls
                 autoPlay
                 playsInline
+                preload="metadata"
                 className="h-full w-full object-contain"
+                onError={() => setVideoLoadError(true)}
               />
             </div>
+
+            {videoLoadError && (
+              <div className="w-full mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-center text-xs text-amber-300">
+                Browser preview could not be loaded. You can still download the MP4 directly.
+              </div>
+            )}
 
             <div className="w-full mt-4 flex items-center justify-between gap-3">
               <span className="text-xs text-[#94A3B8]">
