@@ -6,8 +6,12 @@ Enforces format validation, file size limits, content hashing, and scratch isola
 
 import asyncio
 import hashlib
+import json
+import os
 import re
 import shutil
+import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -50,11 +54,48 @@ class MediaDownloader:
         max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
         max_resolution_height: int = 480,
+        cache_dir: Path | None = None,
     ):
         self.scratch_dir = Path(scratch_dir)
         self.max_file_size_bytes = max_file_size_bytes
         self.timeout_seconds = timeout_seconds
         self.max_resolution_height = max_resolution_height
+        self.cache_dir = (
+            Path(cache_dir).resolve()
+            if cache_dir
+            else (self.scratch_dir / "cache" / "media").resolve()
+        )
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def canonicalize_url(url: str) -> str:
+        """Extracts canonical video identifier or normalized URL to maximize cache hits."""
+        clean = url.strip()
+        # Canonicalize YouTube URLs (standard watch, shorts, embed, youtu.be)
+        yt_match = re.search(
+            r"(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|v/|embed/|shorts/))([a-zA-Z0-9_-]+)",
+            clean,
+        )
+        if yt_match:
+            return f"https://www.youtube.com/watch?v={yt_match.group(1)}"
+
+        # Strip standard marketing tracking query params
+        parsed = urllib.parse.urlparse(clean)
+        query_params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        filtered = [
+            (k, v)
+            for k, v in query_params
+            if not k.lower().startswith("utm_") and k.lower() not in ("si", "fbclid", "gclid")
+        ]
+        clean_query = urllib.parse.urlencode(filtered)
+        return urllib.parse.urlunparse(
+            (parsed.scheme.lower(), parsed.netloc.lower(), parsed.path, parsed.params, clean_query, "")
+        )
+
+    def compute_url_cache_key(self, canonical_url: str) -> str:
+        """Computes a deterministic SHA-256 hash for a canonical URL and resolution."""
+        key_raw = f"{canonical_url}:{self.max_resolution_height}"
+        return hashlib.sha256(key_raw.encode("utf-8")).hexdigest()
 
     def _is_url(self, source: str) -> bool:
         """Determines if the source string represents a remote HTTP/HTTPS URL."""
@@ -99,14 +140,98 @@ class MediaDownloader:
 
         try:
             if self._is_url(source):
+                canonical_url = self.canonicalize_url(source)
+                cache_key = self.compute_url_cache_key(canonical_url)
+                cached_meta_path = self.cache_dir / f"{cache_key}.json"
+
+                # 1. Check if valid cached copy exists
+                if cached_meta_path.exists():
+                    try:
+                        meta = json.loads(cached_meta_path.read_text(encoding="utf-8"))
+                        cached_ext = meta.get("format", "mp4")
+                        cached_media = self.cache_dir / f"{cache_key}.{cached_ext}"
+                        cached_sha = meta.get("sha256")
+
+                        if cached_media.exists() and cached_media.stat().st_size > 0 and cached_sha:
+                            dest_path = job_scratch / f"source.{cached_ext}"
+                            try:
+                                os.link(cached_media, dest_path)
+                            except (OSError, AttributeError):
+                                shutil.copyfile(cached_media, dest_path)
+
+                            logger.info(
+                                "Serving media from persistent download cache",
+                                job_id=job_id,
+                                canonical_url=canonical_url,
+                                cache_key=cache_key,
+                                sha256=cached_sha,
+                                file_size=cached_media.stat().st_size,
+                            )
+                            if progress_callback:
+                                try:
+                                    progress_callback(
+                                        1.0,
+                                        {
+                                            "stream_type": "cached",
+                                            "downloaded_bytes": cached_media.stat().st_size,
+                                            "total_bytes": cached_media.stat().st_size,
+                                            "stream_percent": 100.0,
+                                            "speed_str": "CACHED",
+                                            "eta_str": "00:00",
+                                        },
+                                    )
+                                except TypeError:
+                                    try:
+                                        progress_callback(1.0)
+                                    except TypeError:
+                                        progress_callback("INGESTING", 1.0)
+
+                            return dest_path, cached_sha
+                    except Exception as cache_read_err:
+                        logger.warning(
+                            "Corrupted media cache detected; purging entry",
+                            cache_key=cache_key,
+                            error=str(cache_read_err),
+                        )
+                        cached_meta_path.unlink(missing_ok=True)
+
+                # 2. Cache miss: download via yt-dlp
                 dest_path = await self._download_url(source, job_scratch, progress_callback)
+                sha256_hash = await self.compute_sha256(dest_path)
+
+                # 3. Store in persistent cache
+                try:
+                    ext = dest_path.suffix.lstrip(".") or "mp4"
+                    cached_media_target = self.cache_dir / f"{cache_key}.{ext}"
+                    shutil.copyfile(dest_path, cached_media_target)
+                    cached_meta_path.write_text(
+                        json.dumps(
+                            {
+                                "canonical_url": canonical_url,
+                                "sha256": sha256_hash,
+                                "format": ext,
+                                "file_size": dest_path.stat().st_size,
+                                "created_at": time.time(),
+                            },
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                    logger.info(
+                        "Media cached for future jobs",
+                        canonical_url=canonical_url,
+                        cache_key=cache_key,
+                        sha256=sha256_hash,
+                    )
+                except Exception as cache_write_err:
+                    logger.warning("Failed to save media cache", error=str(cache_write_err))
+
+                return dest_path, sha256_hash
             else:
                 dest_path = await self._ingest_local_file(source, job_scratch, progress_callback)
-
-            # Compute cryptographic hash for deduplication and pipeline caching
-            sha256_hash = await self.compute_sha256(dest_path)
-            logger.info("Media ingested successfully", path=str(dest_path), sha256=sha256_hash)
-            return dest_path, sha256_hash
+                sha256_hash = await self.compute_sha256(dest_path)
+                logger.info("Media ingested successfully", path=str(dest_path), sha256=sha256_hash)
+                return dest_path, sha256_hash
 
         except Exception as exc:
             # Clean up corrupted partial assets on failure

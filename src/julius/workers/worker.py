@@ -414,7 +414,9 @@ class JobWorker:
         )
         await self._check_cancellation(job)
         job.local_source_path = str(ingest_result.source_path)
-        job.media_metadata = ingest_result.probe.model_dump(mode="json")
+        meta = ingest_result.probe.model_dump(mode="json")
+        meta["sha256"] = ingest_result.sha256
+        job.media_metadata = meta
 
         job.transition_to(
             JobStatus.TRANSCRIBING,
@@ -463,12 +465,20 @@ class JobWorker:
         elif self.settings.whisper_language and self.settings.whisper_language.lower() != "auto":
             target_lang = self.settings.whisper_language.strip().lower()
 
+        audio_sha = None
+        if job.media_metadata and isinstance(job.media_metadata, dict):
+            audio_sha = job.media_metadata.get("sha256")
+
         async with self.gpu_semaphore:
             transcribe_result = await self.transcribe_use_case.execute(
                 audio_path=media_path,
                 job_id=job.id,
                 language=target_lang,
+                audio_sha256=audio_sha,
             )
+
+        if transcribe_result.cached:
+            log.info("stage_transcribe_served_from_cache", job_id=job.id)
 
         await self._check_cancellation(job)
         transcript_file = scratch_dir / "transcript.json"
@@ -725,7 +735,9 @@ class JobWorker:
         )
         await self._check_cancellation(job)
         job.local_source_path = str(ingest_result.source_path)
-        job.media_metadata = ingest_result.probe.model_dump(mode="json")
+        meta = ingest_result.probe.model_dump(mode="json")
+        meta["sha256"] = ingest_result.sha256
+        job.media_metadata = meta
         await self.repository.update(job)
 
         # -------------------------------------------------------------
@@ -766,6 +778,7 @@ class JobWorker:
                 audio_path=ingest_result.audio_wav_path,
                 job_id=job.id,
                 language=target_lang,
+                audio_sha256=ingest_result.sha256,
             )
 
         await self._check_cancellation(job)

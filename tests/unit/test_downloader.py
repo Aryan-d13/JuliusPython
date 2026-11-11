@@ -113,3 +113,69 @@ async def test_ingest_youtube_url_mocked(tmp_path: Path):
         assert path.exists()
         assert len(sha) == 64
         instance.extract_info.assert_called_once()
+
+
+def test_canonicalize_url():
+    # YouTube watch URLs
+    url1 = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert MediaDownloader.canonicalize_url(url1) == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    # YouTube share shortlink with tracking
+    url2 = "https://youtu.be/dQw4w9WgXcQ?si=extra_tracking_token"
+    assert MediaDownloader.canonicalize_url(url2) == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    # YouTube shorts
+    url3 = "https://youtube.com/shorts/dQw4w9WgXcQ"
+    assert MediaDownloader.canonicalize_url(url3) == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    # Generic URL stripping marketing tracking
+    url4 = "https://example.com/video.mp4?utm_source=twitter&si=123&keep=true"
+    assert MediaDownloader.canonicalize_url(url4) == "https://example.com/video.mp4?keep=true"
+
+
+@pytest.mark.asyncio
+async def test_ingest_youtube_url_caching_hit(tmp_path: Path):
+    scratch_dir = tmp_path / "scratch"
+    downloader = MediaDownloader(scratch_dir=scratch_dir)
+
+    def mock_extract_info(url, download=True):
+        f = scratch_dir / "job-yt-first" / "source.mp4"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"CACHED_VIDEO_PAYLOAD_TEST")
+        return {
+            "id": "cached123",
+            "title": "Cached Video",
+            "duration": 45,
+            "_filename": str(f),
+        }
+
+    with patch("yt_dlp.YoutubeDL") as MockYDL:
+        instance = MockYDL.return_value
+        instance.__enter__.return_value = instance
+        instance.extract_info.side_effect = mock_extract_info
+
+        # 1. First ingest (Cache Miss -> Downloads and caches)
+        path1, sha1 = await downloader.ingest(
+            source="https://www.youtube.com/watch?v=cached123",
+            job_id="job-yt-first",
+        )
+        assert path1.exists()
+        assert instance.extract_info.call_count == 1
+
+        # 2. Second ingest with different job_id and tracking param (Cache Hit!)
+        cached_progress = []
+        path2, sha2 = await downloader.ingest(
+            source="https://youtu.be/cached123?si=share_tracking_param",
+            job_id="job-yt-second",
+            progress_callback=lambda p, m=None: cached_progress.append(p),
+        )
+        assert path2.exists()
+        assert path2 != path1
+        assert path2.parent == scratch_dir / "job-yt-second"
+        assert sha2 == sha1
+        assert path2.read_bytes() == b"CACHED_VIDEO_PAYLOAD_TEST"
+
+        # Crucial check: extract_info was NOT called again on cache hit!
+        assert instance.extract_info.call_count == 1
+        assert len(cached_progress) > 0
+        assert cached_progress[-1] == 1.0
