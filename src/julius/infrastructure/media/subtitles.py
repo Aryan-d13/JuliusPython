@@ -69,8 +69,8 @@ class SubtitleGenerator:
             or (copy_text is not None and any("\u0900" <= c <= "\u097f" for c in copy_text))
         )
         is_hindi = language.lower() in ("hi", "hindi", "hinglish") or has_devanagari
-        font_family = "Nirmala UI, Arial, sans-serif" if is_hindi else active_style.font_name
-        copy_font = "Nirmala UI, Arial, sans-serif" if has_devanagari else "Montserrat, Arial, sans-serif"
+        font_family = "Nirmala UI" if is_hindi else (active_style.font_name.split(",")[0].strip() or "Arial")
+        copy_font = "Nirmala UI" if has_devanagari else "Arial"
 
         # 3. Assemble Header and Styles
         ass_lines = [

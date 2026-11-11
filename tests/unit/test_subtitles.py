@@ -169,3 +169,15 @@ def test_subtitle_generator_with_copy_text(english_words: list[WordTiming], tmp_
     assert "Style: POVHeadline" in content
     assert "Dialogue: 2,0:00:00.00," in content
     assert "POVHeadline,,0,0,0,,When diplomacy fails this happens" in content
+
+    # Verify that the Style: POVHeadline line contains exactly 23 fields (no CSV corrupting commas in font name)
+    for line in content.splitlines():
+        if line.startswith("Style: POVHeadline"):
+            parts = line[len("Style: "):].split(",")
+            assert len(parts) == 23
+            # Field 1 is Fontname, must be clean single font without CSS fallbacks
+            assert parts[1] == "Arial"
+            # Field 2 is Fontsize, must be integer string
+            assert parts[2] == "52"
+            # Field 18 is Alignment (8 = top-center)
+            assert parts[18] == "8"

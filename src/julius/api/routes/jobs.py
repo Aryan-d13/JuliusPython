@@ -457,6 +457,7 @@ async def stream_clip_video(
         path=target_video,
         media_type="video/mp4",
         filename=f"{clip_id}.mp4",
+        content_disposition_type="inline",
     )
 
 
@@ -498,10 +499,5 @@ async def stream_clip_thumbnail(
         path=target_thumb,
         media_type="image/webp",
         filename=f"{clip_id}.webp",
-    )
-
-    return FileResponse(
-        path=target_thumb,
-        media_type="image/webp",
-        filename=f"{clip_id}.webp",
+        content_disposition_type="inline",
     )
