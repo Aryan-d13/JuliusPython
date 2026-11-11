@@ -1,15 +1,13 @@
 """Groq Semantic Content Intelligence Adapter.
 
-Implements ISemanticAnalyzer using Groq's high-speed inference engine via OpenAI-compatible API.
-Supports Meta Llama 3.3 70B Versatile, Llama 3.1 8B Instant, structured JSON mode,
-boundary alignment, and automatic failover.
+Implements ISemanticAnalyzer using the official Groq Python SDK (AsyncGroq).
+Supports qwen/qwen3.8-27b, structured JSON mode, boundary alignment, and automatic failover.
 """
 
 import json
 from uuid import uuid4
 
-import openai
-from openai import AsyncOpenAI
+from groq import AsyncGroq, Groq, APIError
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -40,42 +38,39 @@ from julius.infrastructure.llm.schemas import LLMSemanticAnalysisResponse
 
 logger = get_logger("julius.llm.groq")
 
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-PRIMARY_GROQ_MODEL = "llama-3.3-70b-versatile"
-FALLBACK_GROQ_MODEL = "llama-3.1-8b-instant"
+PRIMARY_GROQ_MODEL = "qwen/qwen3.8-27b"
+FALLBACK_GROQ_MODEL = "openai/gpt-oss-20b"
 
 
 class GroqSemanticAdapter(ISemanticAnalyzer):
-    """Groq high-speed LPU implementation of ISemanticAnalyzer."""
+    """Groq high-speed LPU implementation of ISemanticAnalyzer using official Groq SDK."""
 
     def __init__(
         self,
         api_key: str | None = None,
         model_name: str | None = None,
-        base_url: str = GROQ_BASE_URL,
         chunker: TranscriptChunker | None = None,
         ranker: ClipRanker | None = None,
     ):
         settings = get_settings()
         self.api_key = api_key or settings.groq_api_key
         self.model_name = model_name or settings.groq_model or PRIMARY_GROQ_MODEL
-        self.base_url = base_url
         self.chunker = chunker or TranscriptChunker()
         self.ranker = ranker or ClipRanker()
 
-        self._client: AsyncOpenAI | None = None
+        self._client: AsyncGroq | None = None
         if self.api_key:
-            self._client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+            self._client = AsyncGroq(api_key=self.api_key)
 
     @property
-    def client(self) -> AsyncOpenAI:
-        """Lazily verifies and returns the AsyncOpenAI client configured for Groq."""
+    def client(self) -> AsyncGroq:
+        """Lazily verifies and returns the AsyncGroq client."""
         if not self.api_key:
             raise MissingApiKeyError(
                 "Groq API key not configured. Set the GROQ_API_KEY environment variable."
             )
         if self._client is None:
-            self._client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
+            self._client = AsyncGroq(api_key=self.api_key)
         return self._client
 
     async def extract_viral_clips(
@@ -270,4 +265,3 @@ class GroqSemanticAdapter(ISemanticAnalyzer):
         if isinstance(last_error, json.JSONDecodeError):
             raise InvalidLlmResponseError(f"Groq output could not be parsed as JSON: {last_error}")
         raise RateLimitError(f"Groq request failed across candidate models: {last_error}")
-

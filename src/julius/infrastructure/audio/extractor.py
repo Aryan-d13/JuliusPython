@@ -111,10 +111,16 @@ class AudioExtractor:
             str(resolved_output),
         ]
 
+        effective_timeout = max(
+            self.timeout_seconds,
+            float(probe_result.duration or 0.0) * 1.5,
+        )
+
         logger.debug(
             "Executing audio extraction",
             input=str(resolved_input),
             output=str(resolved_output),
+            effective_timeout=effective_timeout,
         )
 
         proc = None
@@ -127,7 +133,7 @@ class AudioExtractor:
 
             _stdout, stderr = await asyncio.wait_for(
                 proc.communicate(),
-                timeout=self.timeout_seconds,
+                timeout=effective_timeout,
             )
         except (TimeoutError, asyncio.CancelledError) as exc:
             if proc is not None:
@@ -146,9 +152,9 @@ class AudioExtractor:
                     pass
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            logger.error("Audio extraction timed out", timeout=self.timeout_seconds)
+            logger.error("Audio extraction timed out", timeout=effective_timeout)
             raise AudioExtractionTimeoutError(
-                f"Audio extraction timed out after {self.timeout_seconds}s"
+                f"Audio extraction timed out after {effective_timeout:.1f}s"
             ) from exc
 
         if proc.returncode != 0:

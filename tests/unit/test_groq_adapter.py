@@ -58,16 +58,17 @@ def sample_transcript() -> TranscriptEntity:
 
 
 def test_groq_adapter_missing_api_key_raises_error():
-    adapter = GroqSemanticAdapter(api_key=None)
-    with pytest.raises(MissingApiKeyError):
-        _ = adapter.client
+    with patch("julius.infrastructure.llm.groq_adapter.get_settings") as mock_settings:
+        mock_settings.return_value = MagicMock(groq_api_key=None, groq_model=PRIMARY_GROQ_MODEL)
+        adapter = GroqSemanticAdapter(api_key=None)
+        with pytest.raises(MissingApiKeyError):
+            _ = adapter.client
 
 
 def test_groq_adapter_initialization_defaults():
     adapter = GroqSemanticAdapter(api_key="gsk_test123")
     assert adapter.api_key == "gsk_test123"
     assert adapter.model_name == PRIMARY_GROQ_MODEL
-    assert adapter.base_url == "https://api.groq.com/openai/v1"
 
 
 @pytest.mark.asyncio
@@ -197,10 +198,10 @@ async def test_analyze_transcript_falls_back_to_groq(sample_transcript):
             openai_api_key=None,
         )
 
-        with patch("julius.infrastructure.llm.groq_adapter.AsyncOpenAI") as mock_openai_cls:
+        with patch("julius.infrastructure.llm.groq_adapter.AsyncGroq") as mock_groq_cls:
             mock_client_instance = AsyncMock()
             mock_client_instance.chat.completions.create.return_value = mock_groq_resp
-            mock_openai_cls.return_value = mock_client_instance
+            mock_groq_cls.return_value = mock_client_instance
 
             use_case = AnalyzeTranscriptUseCase(analyzer=mock_gemini, provider="gemini")
             result = await use_case.execute(
