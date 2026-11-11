@@ -1,21 +1,28 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0A0D14;
+  --background: #07080B;
   --foreground: #F8FAFC;
-  --card: #0F131D;
+  --card: #0D0F17;
   --card-foreground: #F8FAFC;
-  --card-border: #1E2638;
-  --surface: #141A28;
-  --surface-hover: #1A2234;
-  --primary: #6366F1;
-  --primary-hover: #4F46E5;
+  --card-border: #1B202E;
+  --surface: #111420;
+  --surface-hover: #171B2B;
+  
+  /* Julius Crimson Red Palette */
+  --primary: #EF4444;
+  --primary-hover: #DC2626;
+  --primary-dark: #B91C1C;
+  --primary-glow: rgba(239, 68, 68, 0.25);
   --primary-foreground: #FFFFFF;
-  --accent: #818CF8;
-  --muted: #64748B;
-  --muted-dark: #334155;
-  --border: #1F293D;
-  --border-light: #2A364F;
+  
+  --accent: #F87171;
+  --muted: #94A3B8;
+  --muted-dark: #64748B;
+  --border: #1A1F2E;
+  --border-light: #242B3E;
+  --border-red: rgba(239, 68, 68, 0.3);
+  
   --success: #10B981;
   --warning: #F59E0B;
   --danger: #EF4444;
@@ -37,35 +44,69 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0A0D14;
+  background: #07080B;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1F293D;
+  background: #1B202E;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2D3A54;
+  background: #2E364F;
 }
 
-/* Glassmorphism card surfaces */
+/* Ambient Crimson Red Background Glows */
+.bg-ambient-glow {
+  background-image: 
+    radial-gradient(circle at 10% 20%, rgba(220, 38, 38, 0.08) 0%, transparent 40%),
+    radial-gradient(circle at 90% 10%, rgba(239, 68, 68, 0.06) 0%, transparent 45%),
+    radial-gradient(circle at 50% 100%, rgba(185, 28, 28, 0.07) 0%, transparent 50%);
+}
+
+.bg-ambient-subtle {
+  background-image: 
+    radial-gradient(circle at 85% 15%, rgba(220, 38, 38, 0.07) 0%, transparent 35%);
+}
+
+/* Glassmorphic Surfaces */
 .surface-glass {
-  background: rgba(15, 19, 29, 0.75);
+  background: rgba(13, 15, 23, 0.75);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(27, 32, 46, 0.8);
+}
+
+.surface-glass-red {
+  background: rgba(239, 68, 68, 0.05);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(38, 47, 68, 0.6);
+  border: 1px solid rgba(239, 68, 68, 0.25);
 }
 
 .surface-card {
-  background-color: #0F131D;
-  border: 1px solid #1E2638;
+  background-color: #0D0F17;
+  border: 1px solid #1B202E;
 }
 
 .surface-card-hover {
-  transition: all 0.2s ease-in-out;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .surface-card-hover:hover {
-  border-color: #2D3A54;
-  background-color: #121724;
+  border-color: rgba(239, 68, 68, 0.4);
+  background-color: #10131E;
+  box-shadow: 0 8px 30px -10px rgba(220, 38, 38, 0.15);
+}
+
+/* Crimson Red Glow Utilities */
+.shadow-red-glow {
+  box-shadow: 0 0 25px -5px rgba(239, 68, 68, 0.3);
+}
+
+.shadow-red-glow-lg {
+  box-shadow: 0 0 40px -8px rgba(239, 68, 68, 0.4);
+}
+
+.border-red-active {
+  border-color: #EF4444;
+  box-shadow: 0 0 15px -3px rgba(239, 68, 68, 0.35);
 }

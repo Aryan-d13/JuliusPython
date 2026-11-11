@@ -18,7 +18,8 @@ export interface User {
   id: string;
   email: string;
   full_name: string | null;
-  is_verified: boolean;
+  is_verified?: boolean;
+  is_active?: boolean;
   created_at: string;
 }
 
@@ -31,11 +32,20 @@ export interface AuthResponse {
 export interface Job {
   id: string;
   user_id?: string | null;
+  custom_job_id?: string;
   status: JobStatus;
   current_stage: string | null;
   stage_progress: number;
   source_url: string | null;
   local_source_path: string | null;
+  duration_seconds?: number;
+  source_metadata?: {
+    title?: string;
+    duration?: number;
+    thumbnail?: string;
+    channel?: string;
+    [key: string]: unknown;
+  };
   video_language?: string;
   target_clip_count?: number;
   min_clip_duration?: number;
@@ -47,6 +57,8 @@ export interface Job {
   error_message: string | null;
   error_details?: Record<string, unknown> | null;
   clips_count: number;
+  rendered_clips?: RenderedClip[];
+  clips?: string[];
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -54,6 +66,7 @@ export interface Job {
 
 export interface JobListResponse {
   items: Job[];
+  jobs?: Job[];
   total: number;
   limit: number;
   offset: number;

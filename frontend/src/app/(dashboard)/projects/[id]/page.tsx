@@ -38,7 +38,7 @@ const PIPELINE_STAGES = [
   { key: "RENDERING", label: "Vertical Video Render", desc: "ASS karaoke subtitles & 9:16 layout" },
 ];
 
-export default function ProjectDetailPage() {
+function ProjectDetailContent() {
   const params = useParams();
   const jobId = Array.isArray(params?.id) ? params.id[0] : (params?.id as string);
 
@@ -265,11 +265,11 @@ export default function ProjectDetailPage() {
       </div>
 
       {/* Main Processing Timeline Card */}
-      <Card className="bg-[#0F131D] border-[#1E2638] overflow-hidden">
-        <CardHeader className="border-b border-[#1E2638] pb-4">
+      <Card className="bg-[#0E111A] border-[#1A1F2E] overflow-hidden">
+        <CardHeader className="border-b border-[#1A1F2E] pb-4">
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-sm font-semibold">Autonomous Pipeline Telemetry</CardTitle>
+              <CardTitle className="text-sm font-semibold text-white">Autonomous Pipeline Telemetry</CardTitle>
               <p className="text-xs text-[#94A3B8] mt-0.5">
                 {activeStatus === "PENDING" || activeStatus === "QUEUED"
                   ? "Job Pending in Queue — Waiting for available worker..."
@@ -277,7 +277,7 @@ export default function ProjectDetailPage() {
               </p>
             </div>
             <div className="text-right">
-              <span className="text-sm font-bold text-indigo-400">
+              <span className="text-sm font-bold text-red-400">
                 {Math.round(activeProgress * 100)}%
               </span>
               <p className="text-[10px] text-[#64748B]">Active Stage</p>
@@ -310,12 +310,12 @@ export default function ProjectDetailPage() {
                   key={stage.key}
                   className={`rounded-xl border p-3.5 transition-all ${
                     isCurrent
-                      ? "border-indigo-500/40 bg-indigo-500/10 shadow-lg shadow-indigo-500/5"
+                      ? "border-red-500/50 bg-red-500/10 shadow-lg shadow-red-950/20"
                       : isPast
                       ? "border-emerald-500/20 bg-emerald-500/5"
                       : isFailedStage
-                      ? "border-red-500/30 bg-red-500/10"
-                      : "border-[#1E2638] bg-[#141A28]/40 opacity-60"
+                      ? "border-red-500/40 bg-red-500/10"
+                      : "border-[#1A1F2E] bg-[#121520]/40 opacity-60"
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -323,7 +323,7 @@ export default function ProjectDetailPage() {
                       0{idx + 1}
                     </span>
                     {isPast && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
-                    {isCurrent && <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />}
+                    {isCurrent && <Loader2 className="h-4 w-4 animate-spin text-red-400" />}
                     {isFailedStage && <AlertTriangle className="h-4 w-4 text-red-400" />}
                     {isPending && <Clock className="h-4 w-4 text-[#475569]" />}
                   </div>
@@ -331,9 +331,9 @@ export default function ProjectDetailPage() {
                   <p className="text-[10px] text-[#94A3B8] mt-1 leading-snug">{stage.desc}</p>
 
                   {stage.key === "DOWNLOADING" && isCurrent && downloadProgress && (
-                    <div className="mt-2.5 pt-2 border-t border-indigo-500/20 space-y-1.5">
+                    <div className="mt-2.5 pt-2 border-t border-red-500/20 space-y-1.5">
                       <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-semibold text-indigo-300">
+                        <span className="font-semibold text-red-300">
                           {downloadProgress.stream_type === "audio" ? "Audio Track" : "Video Stream"} ({downloadProgress.percent}%)
                         </span>
                         <span className="text-slate-400 font-mono text-[9px]">
@@ -342,7 +342,7 @@ export default function ProjectDetailPage() {
                       </div>
                       <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-300 rounded-full"
+                          className="h-full bg-gradient-to-r from-red-600 to-red-500 transition-all duration-300 rounded-full"
                           style={{ width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%` }}
                         />
                       </div>
@@ -378,7 +378,7 @@ export default function ProjectDetailPage() {
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-indigo-400" />
+              <Sparkles className="h-4 w-4 text-red-400" />
               <span>Extracted Viral Clips</span>
             </h3>
             <p className="text-xs text-[#94A3B8]">
@@ -409,7 +409,7 @@ export default function ProjectDetailPage() {
               return (
                 <div
                   key={clip.clip_id}
-                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-[#1E2638] bg-[#0F131D] hover:border-indigo-500/40 transition-all duration-200 shadow-lg"
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-[#1A1F2E] bg-[#0E111A] hover:border-red-500/50 transition-all duration-200 shadow-lg"
                 >
                   {/* Thumbnail / Video Preview Box (9:16 Aspect ratio container) */}
                   <div
@@ -421,7 +421,6 @@ export default function ProjectDetailPage() {
                       alt={hook}
                       className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                       onError={(e) => {
-                        // Fallback to placeholder if thumbnail is unavailable
                         (e.target as HTMLElement).style.display = "none";
                       }}
                     />
@@ -431,7 +430,7 @@ export default function ProjectDetailPage() {
 
                     {/* Play Button Overlay */}
                     <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="h-12 w-12 rounded-full bg-indigo-600/90 text-white flex items-center justify-center shadow-xl group-hover:scale-110 group-hover:bg-indigo-500 transition-all duration-200">
+                      <div className="h-12 w-12 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-xl group-hover:scale-110 group-hover:bg-red-500 transition-all duration-200">
                         <Play className="h-5 w-5 fill-current ml-0.5" />
                       </div>
                     </div>
@@ -441,7 +440,7 @@ export default function ProjectDetailPage() {
                       <span className="rounded-full bg-black/60 backdrop-blur-md px-2.5 py-1 text-[10px] font-semibold text-white border border-white/10">
                         {category}
                       </span>
-                      <span className="rounded-full bg-indigo-600/90 backdrop-blur-md px-2.5 py-1 text-[10px] font-bold text-white shadow">
+                      <span className="rounded-full bg-red-600/90 backdrop-blur-md px-2.5 py-1 text-[10px] font-bold text-white shadow">
                         Virality: {score}/100
                       </span>
                     </div>
@@ -473,10 +472,10 @@ export default function ProjectDetailPage() {
                       </div>
 
                       {(povEn || povHi) && (
-                        <div className="mt-2.5 rounded-lg border border-indigo-500/20 bg-indigo-500/10 p-2 space-y-1">
+                        <div className="mt-2.5 rounded-lg border border-red-500/20 bg-red-500/10 p-2 space-y-1">
                           {povEn && (
                             <div className="flex items-center justify-between text-[11px]">
-                              <span className="font-semibold text-indigo-300">
+                              <span className="font-semibold text-red-300">
                                 POV (EN): &ldquo;{povEn}&rdquo;
                               </span>
                               <button
@@ -541,36 +540,36 @@ export default function ProjectDetailPage() {
 
             {/* Live Streaming Placeholder Card for the Next Clip being rendered */}
             {!isCompleted && isRendering && (
-              <div className="group relative flex flex-col items-center justify-center rounded-2xl border border-dashed border-indigo-500/40 bg-indigo-500/5 p-6 text-center aspect-[9/16] max-h-[380px] shadow-lg">
-                <div className="h-12 w-12 rounded-full bg-indigo-600/20 flex items-center justify-center mb-3">
-                  <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+              <div className="group relative flex flex-col items-center justify-center rounded-2xl border border-dashed border-red-500/40 bg-red-500/5 p-6 text-center aspect-[9/16] max-h-[380px] shadow-lg">
+                <div className="h-12 w-12 rounded-full bg-red-600/20 flex items-center justify-center mb-3">
+                  <Loader2 className="h-6 w-6 animate-spin text-red-400" />
                 </div>
                 <h4 className="text-sm font-semibold text-white">Rendering Next Clip</h4>
                 <p className="text-xs text-[#94A3B8] mt-1 max-w-[200px] leading-relaxed">
                   Reframing to 9:16 vertical & burning animated subtitles...
                 </p>
-                <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-[10px] font-medium text-indigo-300 border border-indigo-500/20">
-                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 animate-ping" />
+                <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-red-500/10 px-2.5 py-0.5 text-[10px] font-medium text-red-300 border border-red-500/20">
+                  <span className="h-1.5 w-1.5 rounded-full bg-red-400 animate-ping" />
                   Live Rendering
                 </span>
               </div>
             )}
           </div>
         ) : isCompleted && isLoadingResults ? (
-          <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-12 text-center">
-            <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-400 mb-3" />
+          <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-12 text-center">
+            <Loader2 className="mx-auto h-8 w-8 animate-spin text-red-400 mb-3" />
             <h4 className="text-sm font-semibold text-white">Loading Rendered Clips</h4>
             <p className="text-xs text-[#94A3B8] mt-1">
               Synchronizing video renders, thumbnails, and viral copy...
             </p>
           </div>
         ) : isCompleted ? (
-          <div className="rounded-2xl border border-[#1E2638] bg-[#0F131D] p-8 text-center text-xs text-[#94A3B8]">
+          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-8 text-center text-xs text-[#94A3B8]">
             No clips were generated for this video.
           </div>
         ) : (
-          <div className="rounded-2xl border border-dashed border-[#1E2638] bg-[#0F131D]/40 p-12 text-center">
-            <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-400 mb-3" />
+          <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/40 p-12 text-center">
+            <Loader2 className="mx-auto h-8 w-8 animate-spin text-red-400 mb-3" />
             <h4 className="text-sm font-semibold text-white">Pipeline in Progress</h4>
             <p className="text-xs text-[#94A3B8] mt-1 max-w-sm mx-auto">
               Julius is processing speech timestamps and rendering 9:16 vertical videos. Finished clips will appear here one by one as they complete.
@@ -632,6 +631,20 @@ export default function ProjectDetailPage() {
         </Dialog>
       )}
     </div>
+  );
+}
+
+export default function ProjectDetailPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-8 text-center text-sm text-[#94A3B8]">
+          Loading project details...
+        </div>
+      }
+    >
+      <ProjectDetailContent />
+    </React.Suspense>
   );
 }
 

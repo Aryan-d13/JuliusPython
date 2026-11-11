@@ -180,7 +180,7 @@ export default function SignUpPage() {
           Already have an account?{" "}
           <Link
             href="/signin"
-            className="font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+            className="font-medium text-red-400 hover:text-red-300 transition-colors"
           >
             Sign in
           </Link>
