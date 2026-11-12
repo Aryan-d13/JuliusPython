@@ -74,6 +74,26 @@ function SignInContent() {
   }, [googleClientId, handleCredentialResponse]);
 
   React.useEffect(() => {
+    if (!googleClientId) return;
+
+    if (typeof window !== "undefined" && window.google) {
+      setGsiLoaded(true);
+      initGsi();
+      return;
+    }
+
+    const interval = setInterval(() => {
+      if (typeof window !== "undefined" && window.google) {
+        setGsiLoaded(true);
+        initGsi();
+        clearInterval(interval);
+      }
+    }, 200);
+
+    return () => clearInterval(interval);
+  }, [googleClientId, initGsi]);
+
+  React.useEffect(() => {
     if (gsiLoaded && googleClientId) {
       initGsi();
     }
