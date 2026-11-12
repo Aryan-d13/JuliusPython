@@ -133,10 +133,9 @@ class OpenAISemanticAdapter(ISemanticAnalyzer):
             language=transcript.language,
         )
 
-        # 1. Partition into analytical chunks
-        chunks = self.chunker.chunk_transcript(transcript)
+        # Single-pass full transcript analysis: send entire transcript in one request
+        # Fallback to chunker only for extreme marathon media (>8000 segments, ~6+ hours).
         raw_candidates = []
-
         system_instruction = VIRAL_ANALYSIS_SYSTEM_PROMPT.format(
             min_duration=min_duration_seconds,
             max_duration=max_duration_seconds,
@@ -144,20 +143,34 @@ class OpenAISemanticAdapter(ISemanticAnalyzer):
             max_clips=max_clips,
         )
 
-        for chunk in chunks:
+        if len(transcript.segments) <= 8000:
             user_prompt = format_transcript_for_analysis(
-                segments_text_with_timestamps=chunk.formatted_text,
+                segments_text_with_timestamps=transcript.formatted_text,
                 min_duration=min_duration_seconds,
                 max_duration=max_duration_seconds,
                 max_clips=max_clips,
                 language_hint=transcript.language,
             )
-
-            chunk_response = await self._call_openai_with_retry(
+            response = await self._call_openai_with_retry(
                 system_instruction=system_instruction,
                 user_prompt=user_prompt,
             )
-            raw_candidates.extend(chunk_response.clips)
+            raw_candidates.extend(response.clips)
+        else:
+            chunks = self.chunker.chunk_transcript(transcript)
+            for chunk in chunks:
+                user_prompt = format_transcript_for_analysis(
+                    segments_text_with_timestamps=chunk.formatted_text,
+                    min_duration=min_duration_seconds,
+                    max_duration=max_duration_seconds,
+                    max_clips=max_clips,
+                    language_hint=transcript.language,
+                )
+                chunk_response = await self._call_openai_with_retry(
+                    system_instruction=system_instruction,
+                    user_prompt=user_prompt,
+                )
+                raw_candidates.extend(chunk_response.clips)
 
         # 2. Align timestamps to authoritative transcript word/sentence boundaries
         aligner = ClipBoundaryAligner(transcript=transcript)

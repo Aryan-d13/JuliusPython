@@ -103,44 +103,70 @@ class GroqSemanticAdapter(ISemanticAnalyzer):
                 )
                 return []
 
-        # 1. Chunk transcript if it exceeds context limit
-        chunks = self.chunker.chunk_transcript(transcript)
-        logger.info(
-            "Starting Groq semantic transcript analysis",
-            job_id=job_id,
-            model=self.model_name,
-            chunks=len(chunks),
-            segments=len(transcript.segments),
-            duration=round(transcript.duration, 2),
-        )
-
+        # Single-pass full transcript analysis: send the entire transcript in one request
+        # so the LLM evaluates the entire video with full global context, eliminates chunk boundaries,
+        # avoids repetitive rate limits, and returns true viral highlights in 1 call.
+        # Fallback to chunker only for extreme marathon videos (>8000 segments, ~6+ hours).
         raw_candidates = []
-        for i, chunk in enumerate(chunks):
-            logger.debug(
-                "Processing transcript chunk with Groq",
-                chunk_index=i + 1,
-                total_chunks=len(chunks),
-                chunk_segments=len(chunk.segments),
+        if len(transcript.segments) <= 8000:
+            logger.info(
+                "Starting Groq semantic transcript analysis (single-pass)",
+                job_id=job_id,
+                model=self.model_name,
+                segments=len(transcript.segments),
+                duration=round(transcript.duration, 2),
             )
-
             system_instruction = VIRAL_ANALYSIS_SYSTEM_PROMPT.format(
                 top_n=max_clips,
                 min_duration=int(min_duration_seconds),
                 max_duration=int(max_duration_seconds),
             )
             user_prompt = format_transcript_for_analysis(
-                segments_text_with_timestamps=chunk.formatted_text,
+                segments_text_with_timestamps=transcript.formatted_text,
                 min_duration=min_duration_seconds,
                 max_duration=max_duration_seconds,
                 max_clips=max_clips,
                 language_hint=transcript.language or "auto",
             )
-
-            chunk_response = await self._call_groq_with_retry(
+            response = await self._call_groq_with_retry(
                 system_instruction=system_instruction,
                 user_prompt=user_prompt,
             )
-            raw_candidates.extend(chunk_response.clips)
+            raw_candidates.extend(response.clips)
+        else:
+            chunks = self.chunker.chunk_transcript(transcript)
+            logger.info(
+                "Starting Groq semantic transcript analysis (chunked fallback for ultra-long media)",
+                job_id=job_id,
+                model=self.model_name,
+                chunks=len(chunks),
+                segments=len(transcript.segments),
+                duration=round(transcript.duration, 2),
+            )
+            for i, chunk in enumerate(chunks):
+                logger.debug(
+                    "Processing transcript chunk with Groq",
+                    chunk_index=i + 1,
+                    total_chunks=len(chunks),
+                    chunk_segments=len(chunk.segments),
+                )
+                system_instruction = VIRAL_ANALYSIS_SYSTEM_PROMPT.format(
+                    top_n=max_clips,
+                    min_duration=int(min_duration_seconds),
+                    max_duration=int(max_duration_seconds),
+                )
+                user_prompt = format_transcript_for_analysis(
+                    segments_text_with_timestamps=chunk.formatted_text,
+                    min_duration=min_duration_seconds,
+                    max_duration=max_duration_seconds,
+                    max_clips=max_clips,
+                    language_hint=transcript.language or "auto",
+                )
+                chunk_response = await self._call_groq_with_retry(
+                    system_instruction=system_instruction,
+                    user_prompt=user_prompt,
+                )
+                raw_candidates.extend(chunk_response.clips)
 
         # 2. Align timestamps to authoritative transcript word/sentence boundaries
         aligner = ClipBoundaryAligner(transcript=transcript)

@@ -111,3 +111,77 @@ async def test_openrouter_adapter_extract_viral_clips(sample_transcript):
         assert clips[0].pov_en == "POV: AI is finding viral moments for you"
         assert clips[0].virality_score == 9
         assert mock_post.called
+
+
+@pytest.mark.asyncio
+async def test_openrouter_adapter_single_pass_on_long_transcript():
+    """Verify that OpenRouter evaluates a 30-minute transcript in a single pass."""
+    segments = []
+    for i in range(10):
+        start = float(i * 180)
+        end = float((i + 1) * 180)
+        words = [
+            WordTiming(word=f"Topic{i}", start=start, end=start + 1.0, probability=0.99),
+            WordTiming(word="middle", start=start + 35.0, end=start + 36.0, probability=0.99),
+            WordTiming(word="target", start=start + 45.0, end=start + 46.0, probability=0.99),
+            WordTiming(word="end", start=end - 2.0, end=end - 0.5, probability=0.99),
+        ]
+        segments.append(
+            TranscriptSegment(
+                id=i,
+                start=start,
+                end=end,
+                text=f"Long speech topic segment {i} across the video.",
+                words=words,
+            )
+        )
+    long_transcript = TranscriptEntity(
+        full_text="Long speech across 30 minutes.",
+        language="en",
+        duration=1800.0,
+        segments=segments,
+    )
+
+    adapter = OpenRouterSemanticAdapter(api_key="sk-or-test-key")
+
+    mock_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 45.0,
+                "title": "Global OpenRouter Moment",
+                "hook": "Long speech topic segment 0",
+                "pov_en": "Insight from 30 minute video",
+                "pov_hi": "30 मिनट के वीडियो से अंतर्दृष्टि",
+                "summary": "Full global context highlight",
+                "virality_score": 9.5,
+                "completeness_score": 9.0,
+                "category": "education",
+                "language": "en",
+                "rationale": "High quality segment from single pass",
+                "tags": ["#shorts"],
+            }
+        ]
+    }
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": json.dumps(mock_payload)}}]
+    }
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.return_value = mock_resp
+
+        clips = await adapter.extract_viral_clips(
+            job_id="job-or-single-pass",
+            transcript=long_transcript,
+            max_clips=5,
+            min_duration_seconds=30.0,
+            max_duration_seconds=60.0,
+        )
+
+        # Single pass: HTTP POST should be called exactly once
+        assert mock_post.call_count == 1
+        assert len(clips) == 1
+        assert clips[0].title == "Global OpenRouter Moment"
+

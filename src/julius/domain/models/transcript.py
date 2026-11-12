@@ -72,6 +72,16 @@ class TranscriptEntity(BaseModel):
         return self.full_text
 
     @property
+    def formatted_text(self) -> str:
+        """Renders all segments with timestamps for single-pass LLM prompt ingestion."""
+        lines = []
+        for seg in self.segments:
+            text = seg.text.strip()
+            if text:
+                lines.append(f"[{seg.start:.2f}s - {seg.end:.2f}s] {text}")
+        return "\n".join(lines)
+
+    @property
     def words(self) -> list[WordTiming]:
         """Flattens all words across all transcript segments."""
         return [word for segment in self.segments for word in segment.words]

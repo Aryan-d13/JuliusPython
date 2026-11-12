@@ -329,3 +329,77 @@ async def test_analyze_transcript_falls_back_to_openrouter(sample_transcript):
             assert result.provider_used == "openrouter-fallback"
             assert result.total_candidates == 1
             assert result.candidates[0].title == "Tertiary OpenRouter Clip"
+
+
+@pytest.mark.asyncio
+async def test_groq_adapter_single_pass_on_long_transcript():
+    """Verify that a 30-minute transcript is processed in 1 single pass, not chunked."""
+    # Build a 30-minute transcript (1800 seconds, 10 segments of 180s each)
+    segments = []
+    for i in range(10):
+        start = float(i * 180)
+        end = float((i + 1) * 180)
+        # Add words spaced through the segment
+        words = [
+            WordTiming(word=f"Segment{i}", start=start, end=start + 1.0, probability=0.99),
+            WordTiming(word="middle", start=start + 40.0, end=start + 41.0, probability=0.99),
+            WordTiming(word="target", start=start + 50.0, end=start + 51.0, probability=0.99),
+            WordTiming(word="insight", start=end - 2.0, end=end - 0.5, probability=0.99),
+        ]
+        segments.append(
+            TranscriptSegment(
+                id=i,
+                start=start,
+                end=end,
+                text=f"Segment {i} discussing deep topics and interesting insights at timestamp {start}.",
+                words=words,
+            )
+        )
+    long_transcript = TranscriptEntity(
+        full_text="Long 30-minute recording content.",
+        language="en",
+        duration=1800.0,
+        segments=segments,
+    )
+
+    mock_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 60.0,
+                "title": "Global Top Moment",
+                "hook": "Segment 0 discussing deep topics",
+                "pov_en": "Insight from 30min video",
+                "pov_hi": "30 मिनट के वीडियो से अंतर्दृष्टि",
+                "summary": "Full global context highlight",
+                "virality_score": 10.0,
+                "completeness_score": 9.5,
+                "category": "education",
+                "language": "en",
+                "rationale": "Selected across full 30-minute context",
+                "tags": ["#shorts"],
+            }
+        ]
+    }
+    mock_choice = MagicMock()
+    mock_choice.message.content = json.dumps(mock_payload)
+    mock_response = MagicMock(choices=[mock_choice])
+
+    adapter = GroqSemanticAdapter(api_key="gsk_test123")
+    mock_client = AsyncMock()
+    mock_client.chat.completions.create.return_value = mock_response
+    adapter._client = mock_client
+
+    clips = await adapter.extract_viral_clips(
+        job_id="job-long-single-pass",
+        transcript=long_transcript,
+        max_clips=5,
+        min_duration_seconds=30.0,
+        max_duration_seconds=60.0,
+    )
+
+    # Must be called EXACTLY ONCE (single pass), not 3-4 chunked calls!
+    assert mock_client.chat.completions.create.await_count == 1
+    assert len(clips) == 1
+    assert clips[0].title == "Global Top Moment"
+

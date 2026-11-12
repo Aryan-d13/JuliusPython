@@ -180,13 +180,10 @@ class GeminiSemanticAdapter(ISemanticAnalyzer):
             max_clips=max_clips,
         )
 
-        # High-Speed Full Context: If transcript has <= 2500 segments (~2 hours),
-        # evaluate the entire video in a single fast call (3-5s) instead of multi-chunk loops.
-        if len(transcript.segments) <= 2500:
-            formatted_segments = "\n".join(
-                f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}"
-                for seg in transcript.segments
-            )
+        # High-Speed Full Context: evaluate the entire video in a single fast call (3-5s)
+        # instead of multi-chunk loops. Fallback to chunker only for extreme recordings (>8000 segments, ~6+ hours).
+        if len(transcript.segments) <= 8000:
+            formatted_segments = transcript.formatted_text
             user_prompt = f"""TARGET CLIP DURATION: {min_duration_seconds:.0f} to {max_duration_seconds:.0f} seconds.
 PRIMARY DETECTED LANGUAGE: {transcript.language or 'auto'}
 
@@ -208,7 +205,7 @@ Remember:
             )
             raw_candidates.extend(chunk_response.clips)
         else:
-            # Fallback to chunker for extremely long recordings (> 2 hours)
+            # Fallback to chunker for extremely long recordings (> 6 hours)
             chunks = self.chunker.chunk_transcript(transcript)
             for chunk in chunks:
                 user_prompt = format_transcript_for_analysis(

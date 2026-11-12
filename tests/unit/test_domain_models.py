@@ -145,6 +145,7 @@ class TestTranscriptModels:
         transcript = TranscriptEntity(language="en", duration=1.2, segments=[seg])
 
         assert transcript.full_text == "The future of video"
+        assert transcript.formatted_text == "[0.00s - 1.20s] The future of video"
         words_in_range = transcript.get_words_between(0.1, 0.7)
         assert [w.word for w in words_in_range] == ["The", "future", "of"]
 
