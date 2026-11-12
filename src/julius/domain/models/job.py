@@ -102,10 +102,10 @@ class JobEntity(BaseModel):
         default=5, ge=1, le=10, description="Target number of clips to generate"
     )
     min_clip_duration: float = Field(
-        default=30.0, ge=10.0, le=180.0, description="Minimum clip duration in seconds"
+        default=30.0, ge=0.0, le=3600.0, description="Minimum clip duration in seconds"
     )
     max_clip_duration: float = Field(
-        default=60.0, ge=15.0, le=300.0, description="Maximum clip duration in seconds"
+        default=60.0, ge=0.0, le=3600.0, description="Maximum clip duration in seconds"
     )
     copy_language: str = Field(
         default="en", description="Language for generated video hook copy overlay ('en' or 'hi')"

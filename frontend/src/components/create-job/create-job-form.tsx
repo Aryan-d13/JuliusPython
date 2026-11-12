@@ -19,10 +19,28 @@ import {
   Scissors,
   Loader2,
   Film,
+  Clock,
 } from "lucide-react";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 import { cn, extractYouTubeId } from "@/lib/utils";
+
+function formatDuration(seconds: number): string {
+  if (seconds <= 0) return "0s";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (mins === 0) return `${secs}s`;
+  if (secs === 0) return `${mins}m`;
+  return `${mins}m ${secs}s`;
+}
+
+const DURATION_PRESETS = [
+  { label: "Shorts / Reels", min: 15, max: 60, desc: "15s - 60s" },
+  { label: "Standard", min: 30, max: 90, desc: "30s - 90s" },
+  { label: "Deep Dive", min: 60, max: 180, desc: "1m - 3m" },
+  { label: "Highlights", min: 180, max: 600, desc: "3m - 10m" },
+  { label: "Longform", min: 600, max: 3600, desc: "10m - 60m" },
+];
 
 export function CreateJobForm() {
   const router = useRouter();
@@ -36,6 +54,34 @@ export function CreateJobForm() {
   const [clipCount, setClipCount] = React.useState(5);
   const [videoLanguage, setVideoLanguage] = React.useState("en");
   const [povLanguage, setPovLanguage] = React.useState("hi");
+
+  // Duration Range (0 to 60 minutes = 0 to 3600 seconds)
+  const [minDuration, setMinDuration] = React.useState<number>(30);
+  const [maxDuration, setMaxDuration] = React.useState<number>(60);
+
+  const handleMinDurationChange = (val: number) => {
+    const clamped = Math.max(0, Math.min(3600, Math.round(val)));
+    setMinDuration(clamped);
+    if (clamped > maxDuration) {
+      setMaxDuration(clamped);
+    }
+  };
+
+  const handleMaxDurationChange = (val: number) => {
+    const clamped = Math.max(0, Math.min(3600, Math.round(val)));
+    setMaxDuration(clamped);
+    if (clamped < minDuration) {
+      setMinDuration(clamped);
+    }
+  };
+
+  const applyPreset = (pMin: number, pMax: number) => {
+    setMinDuration(pMin);
+    setMaxDuration(pMax);
+  };
+
+  const isPresetActive = (pMin: number, pMax: number) =>
+    minDuration === pMin && maxDuration === pMax;
 
   // Drag and Drop & Upload State
   const [isDragging, setIsDragging] = React.useState(false);
@@ -78,6 +124,8 @@ export function CreateJobForm() {
           target_clip_count: clipCount,
           video_language: videoLanguage,
           copy_language: povLanguage,
+          min_clip_duration: minDuration,
+          max_clip_duration: maxDuration,
         });
         toast.success("Job Created!", `Tracking job ${newJob.id}`);
         router.push("/active-jobs");
@@ -86,6 +134,8 @@ export function CreateJobForm() {
           target_clip_count: clipCount,
           video_language: videoLanguage,
           copy_language: povLanguage,
+          min_clip_duration: minDuration,
+          max_clip_duration: maxDuration,
           onProgress: (pct) => setUploadProgress(pct),
         });
         toast.success("File Uploaded!", `Tracking job ${newJob.id}`);
@@ -303,13 +353,206 @@ export function CreateJobForm() {
             )}
           </div>
 
-          {/* STEP 2 & 3: Settings Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* STEP 2: Clip Settings (Stepper) */}
-            <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 space-y-4">
+          {/* STEP 2: Clip Duration Selector (0 to 60 Minutes Range Sliders) */}
+          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-600/20 text-red-400 border border-red-500/40 text-[11px] font-bold">
                   2
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <span>Clip Duration Window</span>
+                    <span className="text-[11px] font-normal text-[#94A3B8]">(0 min to 60 min)</span>
+                  </h3>
+                  <p className="text-[11px] text-[#64748B]">
+                    Specify minimum and maximum duration constraints for generated clips.
+                  </p>
+                </div>
+              </div>
+
+              {/* Active Duration Badge */}
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-red-500/30 bg-red-500/10 self-start sm:self-auto">
+                <Clock className="h-3.5 w-3.5 text-red-400" />
+                <span className="text-xs font-mono font-bold text-red-200">
+                  {formatDuration(minDuration)} – {formatDuration(maxDuration)}
+                </span>
+                <span className="text-[10px] text-red-400/80 font-medium">
+                  ({formatDuration(Math.max(0, maxDuration - minDuration))} span)
+                </span>
+              </div>
+            </div>
+
+            {/* Quick Preset Buttons */}
+            <div>
+              <label className="block text-[11px] font-medium text-[#94A3B8] mb-2">
+                Quick Presets
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {DURATION_PRESETS.map((p) => {
+                  const active = isPresetActive(p.min, p.max);
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => applyPreset(p.min, p.max)}
+                      className={cn(
+                        "px-3 py-1.5 rounded-xl text-xs font-medium border transition-all duration-150 cursor-pointer flex items-center gap-1.5",
+                        active
+                          ? "border-red-500 bg-red-500/20 text-white shadow-sm shadow-red-950/40"
+                          : "border-[#1E2436] bg-[#0A0C14] text-[#94A3B8] hover:text-white hover:border-[#283045] hover:bg-[#121520]"
+                      )}
+                    >
+                      <span>{p.label}</span>
+                      <span className={cn("text-[10px]", active ? "text-red-300 font-mono" : "text-[#64748B] font-mono")}>
+                        ({p.desc})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sliders Grid: Min and Max Duration */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-1">
+              {/* Minimum Duration Slider */}
+              <div className="space-y-3 p-4 rounded-xl border border-[#1E2436] bg-[#0A0C14]">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-semibold text-white">Minimum Duration</span>
+                    <p className="text-[10px] text-[#64748B]">Shortest allowed clip</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleMinDurationChange(minDuration - 15)}
+                      disabled={minDuration <= 0}
+                      className="h-6 w-6 rounded-md bg-[#121520] border border-[#1E2436] text-[#94A3B8] hover:text-white hover:border-[#283045] flex items-center justify-center disabled:opacity-30 cursor-pointer transition-colors"
+                      title="Decrease by 15s"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="min-w-[4.2rem] text-center font-mono text-xs font-bold text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded-lg">
+                      {formatDuration(minDuration)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleMinDurationChange(minDuration + 15)}
+                      disabled={minDuration >= 3600}
+                      className="h-6 w-6 rounded-md bg-[#121520] border border-[#1E2436] text-[#94A3B8] hover:text-white hover:border-[#283045] flex items-center justify-center disabled:opacity-30 cursor-pointer transition-colors"
+                      title="Increase by 15s"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    min={0}
+                    max={3600}
+                    step={15}
+                    value={minDuration}
+                    onChange={(e) => handleMinDurationChange(Number(e.target.value))}
+                    className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-red-500 focus:outline-none"
+                    style={{
+                      background: `linear-gradient(to right, #EF4444 0%, #EF4444 ${(minDuration / 3600) * 100}%, #1E2436 ${(minDuration / 3600) * 100}%, #1E2436 100%)`,
+                    }}
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
+                    <span>0 min</span>
+                    <span>15 min</span>
+                    <span>30 min</span>
+                    <span>45 min</span>
+                    <span>60 min</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Maximum Duration Slider */}
+              <div className="space-y-3 p-4 rounded-xl border border-[#1E2436] bg-[#0A0C14]">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-semibold text-white">Maximum Duration</span>
+                    <p className="text-[10px] text-[#64748B]">Longest allowed clip</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleMaxDurationChange(maxDuration - 15)}
+                      disabled={maxDuration <= 0}
+                      className="h-6 w-6 rounded-md bg-[#121520] border border-[#1E2436] text-[#94A3B8] hover:text-white hover:border-[#283045] flex items-center justify-center disabled:opacity-30 cursor-pointer transition-colors"
+                      title="Decrease by 15s"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="min-w-[4.2rem] text-center font-mono text-xs font-bold text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded-lg">
+                      {formatDuration(maxDuration)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleMaxDurationChange(maxDuration + 15)}
+                      disabled={maxDuration >= 3600}
+                      className="h-6 w-6 rounded-md bg-[#121520] border border-[#1E2436] text-[#94A3B8] hover:text-white hover:border-[#283045] flex items-center justify-center disabled:opacity-30 cursor-pointer transition-colors"
+                      title="Increase by 15s"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    min={0}
+                    max={3600}
+                    step={15}
+                    value={maxDuration}
+                    onChange={(e) => handleMaxDurationChange(Number(e.target.value))}
+                    className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-red-500 focus:outline-none"
+                    style={{
+                      background: `linear-gradient(to right, #EF4444 0%, #EF4444 ${(maxDuration / 3600) * 100}%, #1E2436 ${(maxDuration / 3600) * 100}%, #1E2436 100%)`,
+                    }}
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
+                    <span>0 min</span>
+                    <span>15 min</span>
+                    <span>30 min</span>
+                    <span>45 min</span>
+                    <span>60 min</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Visual Span Track Bar */}
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+                <span>Timeline Coverage</span>
+                <span className="font-mono text-white text-xs">
+                  {formatDuration(minDuration)} → {formatDuration(maxDuration)} (window: {formatDuration(Math.max(0, maxDuration - minDuration))})
+                </span>
+              </div>
+              <div className="relative h-2 w-full rounded-full bg-[#1E2436] overflow-hidden">
+                <div
+                  className="absolute h-full bg-gradient-to-r from-red-600 via-red-500 to-red-400 rounded-full transition-all duration-100 shadow-sm shadow-red-500/50"
+                  style={{
+                    left: `${(minDuration / 3600) * 100}%`,
+                    width: `${Math.max(1, ((maxDuration - minDuration) / 3600) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* STEP 3 & 4: Settings Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* STEP 3: Clip Settings (Stepper) */}
+            <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-600/20 text-red-400 border border-red-500/40 text-[11px] font-bold">
+                  3
                 </span>
                 <h3 className="text-sm font-bold text-white">Clip Settings</h3>
               </div>
@@ -342,11 +585,11 @@ export function CreateJobForm() {
               </div>
             </div>
 
-            {/* STEP 3: Languages Dropdowns */}
+            {/* STEP 4: Languages Dropdowns */}
             <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 space-y-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-600/20 text-red-400 border border-red-500/40 text-[11px] font-bold">
-                  3
+                  4
                 </span>
                 <h3 className="text-sm font-bold text-white">Languages</h3>
               </div>
@@ -481,6 +724,15 @@ export function CreateJobForm() {
 
               <div className="flex items-center justify-between">
                 <span className="text-[#64748B] flex items-center gap-1.5">
+                  <Clock className="h-3 w-3" /> Clip Duration
+                </span>
+                <span className="font-semibold text-white font-mono">
+                  {formatDuration(minDuration)} – {formatDuration(maxDuration)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[#64748B] flex items-center gap-1.5">
                   <Globe className="h-3 w-3" /> Video Language
                 </span>
                 <span className="font-semibold text-white">
@@ -540,6 +792,10 @@ export function CreateJobForm() {
 
             {/* Feature Checklist */}
             <div className="border-t border-[#1E2436] pt-3 space-y-1.5 text-xs text-[#94A3B8]">
+              <div className="flex items-center gap-2">
+                <Check className="h-3.5 w-3.5 text-red-500" />
+                <span>Duration: {formatDuration(minDuration)} to {formatDuration(maxDuration)}</span>
+              </div>
               <div className="flex items-center gap-2">
                 <Check className="h-3.5 w-3.5 text-red-500" />
                 <span>Subtitles burned in</span>
