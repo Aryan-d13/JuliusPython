@@ -37,6 +37,23 @@ export function useJobEvents({
   const initialJobRef = useRef<Job | null | undefined>(initialJob);
   initialJobRef.current = initialJob;
 
+  const STATUS_ORDER: Record<string, number> = {
+    PENDING: 0,
+    QUEUED: 0,
+    DOWNLOADING: 1,
+    PREPARING_AUDIO: 1,
+    TRANSCRIBING: 2,
+    ANALYZING: 3,
+    RENDERING: 4,
+    COMPLETED: 5,
+    FAILED: 6,
+    CANCELLED: 6,
+  };
+
+  const highestRankRef = useRef<number>(
+    initialJob?.status ? (STATUS_ORDER[initialJob.status] ?? 0) : 0
+  );
+
   const isTerminal = (status?: JobStatus): boolean => {
     return status === "COMPLETED" || status === "FAILED" || status === "CANCELLED";
   };
@@ -115,28 +132,43 @@ export function useJobEvents({
           }
 
           const parsed: JobEventMessage = JSON.parse(event.data);
-          setLastEvent(parsed);
+          const newStatus = parsed.status;
+          const newRank = newStatus ? (STATUS_ORDER[newStatus] ?? -1) : -1;
 
-          // Reactively sync Job in React Query cache
-          updateJobCache((prev) => ({
-            ...prev,
-            status: parsed.status || prev.status,
-            current_stage: parsed.current_stage || prev.current_stage,
-            stage_progress:
-              typeof parsed.stage_progress === "number"
-                ? parsed.stage_progress
-                : prev.stage_progress,
-            error_message:
-              parsed.status === "FAILED"
-                ? String(
-                    parsed.data?.error ||
-                    parsed.data?.error_message ||
-                    parsed.details?.error ||
-                    prev.error_message ||
-                    "Processing failed"
-                  )
-                : prev.error_message,
-          }));
+          // Only update lastEvent if it doesn't regress behind our highest seen rank
+          if (newRank >= highestRankRef.current) {
+            highestRankRef.current = newRank;
+            setLastEvent(parsed);
+          }
+
+          // Reactively sync Job in React Query cache with monotonic protection
+          updateJobCache((prev) => {
+            const prevRank = STATUS_ORDER[prev.status] ?? 0;
+            // Reject backwards state transitions (e.g. late DOWNLOADING event arriving after TRANSCRIBING)
+            if (newRank >= 0 && newRank < prevRank) {
+              return prev;
+            }
+
+            return {
+              ...prev,
+              status: parsed.status || prev.status,
+              current_stage: parsed.current_stage || prev.current_stage,
+              stage_progress:
+                typeof parsed.stage_progress === "number"
+                  ? Math.max(parsed.stage_progress, newRank > prevRank ? parsed.stage_progress : prev.stage_progress)
+                  : prev.stage_progress,
+              error_message:
+                parsed.status === "FAILED"
+                  ? String(
+                      parsed.data?.error ||
+                      parsed.data?.error_message ||
+                      parsed.details?.error ||
+                      prev.error_message ||
+                      "Processing failed"
+                    )
+                  : prev.error_message,
+            };
+          });
 
           // If job reached terminal state or stream ended, close stream cleanly
           if (isTerminal(parsed.status) || parsed.event_type === "END") {

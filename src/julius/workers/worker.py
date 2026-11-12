@@ -359,9 +359,18 @@ class JobWorker:
 
         loop = asyncio.get_running_loop()
         last_progress_time = 0.0
+        download_active = True
 
         def _on_ingest_progress(stage_name: str, fraction: float, meta: dict | None = None):
             nonlocal last_progress_time
+            # Guard: Drop callbacks if download completed or job moved past DOWNLOADING
+            if not download_active or job.status != JobStatus.DOWNLOADING:
+                return
+
+            # Only accept actual media download progress, ignore secondary steps (PROBING, READY)
+            if stage_name != "INGESTING":
+                return
+
             now = time.monotonic()
             if now - last_progress_time >= 0.5 or fraction >= 1.0:
                 last_progress_time = now
@@ -394,6 +403,9 @@ class JobWorker:
 
                 async def _emit():
                     try:
+                        # Guard: If download already completed or job moved on, drop stale event
+                        if not download_active or job.status != JobStatus.DOWNLOADING:
+                            return
                         await self._emit_event(
                             job,
                             "STAGE_PROGRESS",
@@ -412,6 +424,9 @@ class JobWorker:
             job_id=job.id,
             progress_callback=_on_ingest_progress,
         )
+        download_active = False
+        # Allow any pending download emit tasks on the loop to finish/drop cleanly
+        await asyncio.sleep(0.05)
         await self._check_cancellation(job)
         job.local_source_path = str(ingest_result.source_path)
         meta = ingest_result.probe.model_dump(mode="json")
@@ -714,9 +729,18 @@ class JobWorker:
 
         loop = asyncio.get_running_loop()
         last_progress_time = 0.0
+        download_active = True
 
         def _on_ingest_progress(stage_name: str, fraction: float, meta: dict | None = None):
             nonlocal last_progress_time
+            # Guard: Drop callbacks if download completed or job moved past DOWNLOADING
+            if not download_active or job.status != JobStatus.DOWNLOADING:
+                return
+
+            # Only accept actual media download progress, ignore secondary steps (PROBING, READY)
+            if stage_name != "INGESTING":
+                return
+
             now = time.monotonic()
             if now - last_progress_time >= 0.5 or fraction >= 1.0:
                 last_progress_time = now
@@ -740,6 +764,9 @@ class JobWorker:
 
                 async def _emit():
                     try:
+                        # Guard: If download already completed or job moved on, drop stale event
+                        if not download_active or job.status != JobStatus.DOWNLOADING:
+                            return
                         await self._emit_event(
                             job,
                             "STAGE_PROGRESS",
@@ -758,6 +785,9 @@ class JobWorker:
             job_id=job.id,
             progress_callback=_on_ingest_progress,
         )
+        download_active = False
+        # Allow any pending download emit tasks on the loop to finish/drop cleanly
+        await asyncio.sleep(0.05)
         await self._check_cancellation(job)
         job.local_source_path = str(ingest_result.source_path)
         meta = ingest_result.probe.model_dump(mode="json")

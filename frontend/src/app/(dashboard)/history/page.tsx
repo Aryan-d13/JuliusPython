@@ -291,12 +291,6 @@ function HistoryJobCard({
                       {/* Dark gradient overlay */}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
 
-                      {/* Burned Red POV Headline Preview */}
-                      <div className="absolute top-3 inset-x-2 text-center pointer-events-none">
-                        <span className="font-extrabold text-[10px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-                          {povText}
-                        </span>
-                      </div>
 
                       {/* Play button */}
                       <div className="absolute inset-0 flex items-center justify-center">

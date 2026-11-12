@@ -315,12 +315,6 @@ export default function LibraryPage() {
                       {/* Gradient Backdrop */}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
 
-                      {/* Burned Red POV Headline Preview */}
-                      <div className="absolute top-8 inset-x-2 text-center pointer-events-none">
-                        <span className="font-extrabold text-[11px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-                          {pov}
-                        </span>
-                      </div>
 
                       {/* Play Button Overlay */}
                       <div className="absolute inset-0 flex items-center justify-center">

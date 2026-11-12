@@ -57,9 +57,27 @@ function ActiveJobCard({
     enabled: !["COMPLETED", "FAILED", "CANCELLED"].includes(initialJob.status),
   });
 
-  const activeStatus = lastEvent?.status || initialJob.status;
-  const currentStage = lastEvent?.current_stage || initialJob.current_stage || "Initializing...";
-  const rawProgress = lastEvent?.stage_progress ?? initialJob.stage_progress ?? 0;
+  // Monotonic pipeline ordering guard to prevent late/stale events from regressing status
+  const STATUS_ORDER: Record<string, number> = {
+    PENDING: 0,
+    QUEUED: 0,
+    DOWNLOADING: 1,
+    PREPARING_AUDIO: 1,
+    TRANSCRIBING: 2,
+    ANALYZING: 3,
+    RENDERING: 4,
+    COMPLETED: 5,
+    FAILED: 6,
+    CANCELLED: 6,
+  };
+
+  const initialRank = STATUS_ORDER[initialJob.status] ?? 0;
+  const eventRank = lastEvent?.status ? (STATUS_ORDER[lastEvent.status] ?? -1) : -1;
+  const useEvent = Boolean(lastEvent) && eventRank >= initialRank;
+
+  const activeStatus = (useEvent ? (lastEvent?.status || initialJob.status) : initialJob.status) as JobStatus;
+  const currentStage = (useEvent ? (lastEvent?.current_stage || initialJob.current_stage) : initialJob.current_stage) || "Initializing...";
+  const rawProgress = useEvent ? (lastEvent?.stage_progress ?? initialJob.stage_progress ?? 0) : (initialJob.stage_progress ?? 0);
   const progressPercent = activeStatus === "COMPLETED" ? 100 : Math.round(rawProgress * 100);
 
   // Telemetry details
@@ -503,7 +521,15 @@ function ActiveJobCard({
                     ? "All pipeline stages finished. Clips generated and ready for preview."
                     : activeStatus === "FAILED"
                     ? initialJob.error_message || "An error occurred during pipeline execution."
-                    : "Word-level timestamps & speech recognition inference"}
+                    : activeStatus === "DOWNLOADING"
+                    ? "Fetching video and extracting audio stream"
+                    : activeStatus === "TRANSCRIBING"
+                    ? "Word-level timestamps & speech recognition inference"
+                    : activeStatus === "ANALYZING"
+                    ? "AI viral moment scoring & hook candidate selection"
+                    : activeStatus === "RENDERING"
+                    ? "Composing 9:16 vertical video & animated captions"
+                    : "Waiting for worker to begin processing"}
                 </p>
               </div>
             </div>
@@ -608,12 +634,6 @@ function ActiveJobCard({
                           {/* Dark gradient overlay */}
                           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
 
-                          {/* Burned Red POV Headline Preview */}
-                          <div className="absolute top-3 inset-x-2 text-center pointer-events-none">
-                            <span className="font-extrabold text-[10px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-                              {povText}
-                            </span>
-                          </div>
 
                           {/* Play button */}
                           <div className="absolute inset-0 flex items-center justify-center">
