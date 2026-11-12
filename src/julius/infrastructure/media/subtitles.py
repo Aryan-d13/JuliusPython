@@ -28,6 +28,7 @@ class SubtitleGenerator:
         style: SubtitleStyle | None = None,
         language: str = "en",
         copy_text: str | None = None,
+        video_top_offset: float | None = None,
     ) -> Path:
         """Compiles word timings into an Advanced SubStation Alpha script file.
 
@@ -39,6 +40,7 @@ class SubtitleGenerator:
             style: Optional typography configuration override.
             language: Language ISO code (e.g. en, hi, hinglish).
             copy_text: Optional top hook copy / POV headline to overlay across the clip.
+            video_top_offset: Vertical Y offset of the foreground video in the canvas (default 656.0).
 
         Returns:
             Path to the written .ass file.
@@ -92,9 +94,17 @@ class SubtitleGenerator:
             ),
         ]
 
+        # Calculate POV vertical anchor
+        # For standard 16:9 on 1080x1920: fg video height is 608px, centered at Y=656
+        # Video top edge is at video_top_offset (default 656.0).
+        # Bottom edge of POV headline should sit exactly 20px above video top.
+        video_top = video_top_offset if video_top_offset is not None else 656.0
+        pov_bottom_y = max(40, int(video_top - 20))
+        pov_margin_v = max(10, 1920 - pov_bottom_y)
+
         if copy_text:
             ass_lines.append(
-                f"Style: POVHeadline,{copy_font},52,&H00FFFFFF,&H00000000,&H00000000,&HB0000000,-1,0,0,0,100,100,0,0,3,10,0,8,60,60,200,1"
+                f"Style: POVHeadline,{copy_font},52,&H00FFFFFF,&H00000000,&H00000000,&HB0000000,-1,0,0,0,100,100,0,0,3,10,0,2,60,60,{pov_margin_v},1"
             )
 
         ass_lines.extend([
@@ -106,9 +116,9 @@ class SubtitleGenerator:
         clip_duration = max(1.0, clip_end - clip_start)
         if copy_text:
             clip_end_ass = self._format_ass_time(clip_duration)
-            clean_copy = copy_text.strip().replace("\n", " ")
+            clean_copy = copy_text.strip().replace("\n", " ").replace("{", "").replace("}", "")
             ass_lines.append(
-                f"Dialogue: 2,0:00:00.00,{clip_end_ass},POVHeadline,,0,0,0,,{clean_copy}"
+                f"Dialogue: 2,0:00:00.00,{clip_end_ass},POVHeadline,,0,0,0,,{{\\an2\\pos(540,{pov_bottom_y})}}{clean_copy}"
             )
 
         if not clip_words:

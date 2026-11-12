@@ -684,7 +684,7 @@ function ActiveJobCard({
 
                           {/* Duration badge */}
                           <div className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-white">
-                            0:{String(duration).padStart(2, "0")}
+                            {formatDuration(duration)}
                           </div>
                         </div>
 

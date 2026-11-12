@@ -105,6 +105,23 @@ class RenderClipUseCase:
         # 1. Generate dynamic ASS subtitles if requested
         sub_file: Path | None = None
         if generate_subtitles and transcript is not None:
+            # Calculate video top edge offset for accurate POV headline positioning (20px above video)
+            video_top = 656.0  # Default 16:9 centered on 1080x1920
+            if layout == LayoutMode.BLURRED_BACKGROUND:
+                try:
+                    probe_res = await self.probe.probe(source_path)
+                    if probe_res.width > 0 and probe_res.height > 0:
+                        aspect = probe_res.width / probe_res.height
+                        fg_height = min(float(target_height), round(target_width / aspect))
+                        video_top = (target_height - fg_height) / 2.0
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to probe video dimensions for POV positioning, using default 16:9",
+                        error=str(exc),
+                    )
+            elif layout in (LayoutMode.CENTER_CROP, LayoutMode.SPLIT_SCREEN):
+                video_top = 0.0
+
             words = transcript.get_words_between(clip.start_time, clip.end_time)
             sub_file = self.subtitle_generator.generate_ass(
                 words=words,
@@ -114,6 +131,7 @@ class RenderClipUseCase:
                 style=subtitle_style,
                 language=clip.language,
                 copy_text=copy_text,
+                video_top_offset=video_top,
             )
 
         # 2. Build RenderPlan

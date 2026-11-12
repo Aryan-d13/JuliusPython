@@ -88,6 +88,7 @@ export function useJobEvents({
           }
           setConnectionStatus("closed");
           queryClient.invalidateQueries({ queryKey: ["job-results", jobId] });
+          queryClient.invalidateQueries({ queryKey: ["jobs"] });
         }
       } catch (err) {
         console.error("Status polling failed:", err);

@@ -325,7 +325,7 @@ export default function LibraryPage() {
 
                       {/* Duration Badge */}
                       <div className="absolute bottom-2.5 right-2.5 rounded bg-black/85 px-1.5 py-0.5 text-[9px] font-mono text-white">
-                        0:{String(duration).padStart(2, "0")}
+                        {formatDuration(duration)}
                       </div>
                     </div>
 
@@ -397,7 +397,7 @@ export default function LibraryPage() {
                   </span>
                   <span className="flex items-center gap-1">
                     <Clock className="h-3.5 w-3.5 text-red-400" />
-                    <span>{Math.round(activeDetail.duration || 30)}s</span>
+                    <span>{formatDuration(activeDetail.duration)}</span>
                   </span>
                 </div>
               </div>

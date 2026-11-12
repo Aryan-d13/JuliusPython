@@ -168,7 +168,8 @@ def test_subtitle_generator_with_copy_text(english_words: list[WordTiming], tmp_
     content = out_path.read_text(encoding="utf-8")
     assert "Style: POVHeadline" in content
     assert "Dialogue: 2,0:00:00.00," in content
-    assert "POVHeadline,,0,0,0,,When diplomacy fails this happens" in content
+    # Default video_top is 656, 20px above is 636
+    assert "POVHeadline,,0,0,0,,{\\an2\\pos(540,636)}When diplomacy fails this happens" in content
 
     # Verify that the Style: POVHeadline line contains exactly 23 fields (no CSV corrupting commas in font name)
     for line in content.splitlines():
@@ -179,5 +180,31 @@ def test_subtitle_generator_with_copy_text(english_words: list[WordTiming], tmp_
             assert parts[1] == "Arial"
             # Field 2 is Fontsize, must be integer string
             assert parts[2] == "52"
-            # Field 18 is Alignment (8 = top-center)
-            assert parts[18] == "8"
+            # Field 18 is Alignment (2 = bottom-center)
+            assert parts[18] == "2"
+            # Field 21 is MarginV (1920 - 636 = 1284)
+            assert parts[21] == "1284"
+
+
+def test_subtitle_generator_with_custom_video_top_offset(english_words: list[WordTiming], tmp_path: Path):
+    generator = SubtitleGenerator()
+    out_path = tmp_path / "copy_custom_offset.ass"
+
+    generator.generate_ass(
+        words=english_words,
+        clip_start=10.0,
+        clip_end=15.0,
+        output_path=out_path,
+        copy_text="Custom video top test",
+        video_top_offset=500.0,
+    )
+
+    content = out_path.read_text(encoding="utf-8")
+    # With video_top = 500, 20px above is 480
+    assert "POVHeadline,,0,0,0,,{\\an2\\pos(540,480)}Custom video top test" in content
+
+    for line in content.splitlines():
+        if line.startswith("Style: POVHeadline"):
+            parts = line[len("Style: "):].split(",")
+            # MarginV = 1920 - 480 = 1440
+            assert parts[21] == "1440"
