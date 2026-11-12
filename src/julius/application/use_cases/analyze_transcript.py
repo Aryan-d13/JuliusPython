@@ -20,6 +20,7 @@ from julius.infrastructure.llm.gemini_adapter import GeminiSemanticAdapter
 from julius.infrastructure.llm.groq_adapter import GroqSemanticAdapter
 from julius.infrastructure.llm.heuristic_adapter import HeuristicSemanticAdapter
 from julius.infrastructure.llm.openai_adapter import OpenAISemanticAdapter
+from julius.infrastructure.llm.openrouter_adapter import OpenRouterSemanticAdapter
 
 logger = get_logger("julius.use_case.analyze")
 
@@ -58,6 +59,13 @@ class AnalyzeTranscriptUseCase:
             self.analyzer = GroqSemanticAdapter(
                 api_key=settings.groq_api_key,
                 model_name=settings.groq_model,
+                openrouter_api_key=settings.openrouter_api_key,
+                openrouter_model=settings.openrouter_model,
+            )
+        elif self.target_provider.lower() == "openrouter":
+            self.analyzer = OpenRouterSemanticAdapter(
+                api_key=settings.openrouter_api_key,
+                model_name=settings.openrouter_model,
             )
         elif self.target_provider.lower() == "openai":
             self.analyzer = OpenAISemanticAdapter(
@@ -162,6 +170,34 @@ class AnalyzeTranscriptUseCase:
                         "Groq fallback analysis also failed; proceeding to next fallback",
                         job_id=active_job_id,
                         groq_error=str(groq_exc),
+                    )
+
+            # Fallback 2: If previous failed and OpenRouter is configured, try OpenRouter
+            if candidates is None and self.target_provider.lower() != "openrouter" and settings.openrouter_api_key:
+                logger.warning(
+                    "Cloud LLM analysis failed; falling back to OpenRouter provider",
+                    job_id=active_job_id,
+                    prior_error=str(exc),
+                )
+                try:
+                    openrouter_adapter = OpenRouterSemanticAdapter(
+                        api_key=settings.openrouter_api_key,
+                        model_name=settings.openrouter_model,
+                    )
+                    candidates = await openrouter_adapter.extract_viral_clips(
+                        job_id=active_job_id,
+                        transcript=transcript,
+                        max_clips=max_clips,
+                        min_duration_seconds=min_duration_seconds,
+                        max_duration_seconds=max_duration_seconds,
+                    )
+                    provider_used = "openrouter-fallback"
+                    model_name = openrouter_adapter.model_name
+                except Exception as or_exc:
+                    logger.warning(
+                        "OpenRouter fallback analysis also failed; proceeding to next fallback",
+                        job_id=active_job_id,
+                        openrouter_error=str(or_exc),
                     )
 
             # Fallback 2: If previous failed and OpenAI is configured, try OpenAI

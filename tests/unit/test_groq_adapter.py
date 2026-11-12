@@ -214,3 +214,118 @@ async def test_analyze_transcript_falls_back_to_groq(sample_transcript):
             assert result.provider_used == "groq-fallback"
             assert result.total_candidates == 1
             assert result.candidates[0].title == "Groq Fallback Clip"
+
+
+@pytest.mark.asyncio
+async def test_groq_adapter_falls_back_to_openrouter_on_rate_limit(sample_transcript):
+    adapter = GroqSemanticAdapter(
+        api_key="gsk_failing_key",
+        openrouter_api_key="sk-or-test-key",
+        openrouter_model="baidu/ernie-5.5-flash-preview:free",
+    )
+
+    # Groq client will throw rate limit 429
+    mock_client = AsyncMock()
+    mock_client.chat.completions.create.side_effect = RuntimeError("429 Too Many Requests: Rate limit reached")
+    adapter._client = mock_client
+
+    # OpenRouter mock response
+    mock_or_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 20.0,
+                "title": "OpenRouter Saved The Day",
+                "hook": "We will explore fast structures.",
+                "pov_en": "Fast structures explored here",
+                "pov_hi": "तेज़ संरचनाएं",
+                "summary": "Rescued via OpenRouter fallback",
+                "virality_score": 9.5,
+                "completeness_score": 9.0,
+                "category": "education",
+                "language": "en",
+                "rationale": "High value insight",
+                "tags": ["#fast", "#python"],
+            }
+        ]
+    }
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": json.dumps(mock_or_payload)}}]
+    }
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.return_value = mock_resp
+
+        clips = await adapter.extract_viral_clips(
+            job_id="job-or-test",
+            transcript=sample_transcript,
+            max_clips=1,
+            min_duration_seconds=10.0,
+            max_duration_seconds=30.0,
+        )
+
+        assert len(clips) == 1
+        assert clips[0].title == "OpenRouter Saved The Day"
+        assert mock_post.called
+        # Verify endpoint called was OpenRouter
+        called_url = mock_post.call_args[0][0]
+        assert "openrouter.ai" in called_url
+
+
+@pytest.mark.asyncio
+async def test_analyze_transcript_falls_back_to_openrouter(sample_transcript):
+    mock_gemini = AsyncMock()
+    mock_gemini.extract_viral_clips.side_effect = RuntimeError("Gemini 503")
+
+    mock_or_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 20.0,
+                "title": "Tertiary OpenRouter Clip",
+                "hook": "Hook text",
+                "pov_en": "POV English",
+                "pov_hi": "POV Hindi",
+                "summary": "Summary text",
+                "virality_score": 9.0,
+                "completeness_score": 9.0,
+                "category": "education",
+                "language": "en",
+                "rationale": "Great rationale",
+                "tags": ["#trending"],
+            }
+        ]
+    }
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": json.dumps(mock_or_payload)}}]
+    }
+
+    with patch("julius.application.use_cases.analyze_transcript.get_settings") as mock_settings:
+        mock_settings.return_value = MagicMock(
+            llm_provider="gemini",
+            groq_api_key=None,  # No Groq
+            openrouter_api_key="sk-or-test-key",
+            openrouter_model="baidu/ernie-5.5-flash-preview:free",
+            openai_api_key=None,
+        )
+
+        with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+            mock_post.return_value = mock_resp
+
+            use_case = AnalyzeTranscriptUseCase(analyzer=mock_gemini, provider="gemini")
+            result = await use_case.execute(
+                transcript_source=sample_transcript,
+                job_id="job-or-uc-test",
+                min_duration_seconds=10.0,
+                max_duration_seconds=30.0,
+            )
+
+            assert result.provider_used == "openrouter-fallback"
+            assert result.total_candidates == 1
+            assert result.candidates[0].title == "Tertiary OpenRouter Clip"

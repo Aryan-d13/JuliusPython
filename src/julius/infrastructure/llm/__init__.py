@@ -12,6 +12,7 @@ from julius.infrastructure.llm.exceptions import (
 from julius.infrastructure.llm.gemini_adapter import GeminiSemanticAdapter
 from julius.infrastructure.llm.groq_adapter import GroqSemanticAdapter
 from julius.infrastructure.llm.openai_adapter import OpenAISemanticAdapter
+from julius.infrastructure.llm.openrouter_adapter import OpenRouterSemanticAdapter
 from julius.infrastructure.llm.ranker import ClipRanker
 from julius.infrastructure.llm.schemas import (
     LLMClipCandidate,
@@ -29,6 +30,7 @@ __all__ = [
     "LLMSemanticAnalysisResponse",
     "MissingApiKeyError",
     "OpenAISemanticAdapter",
+    "OpenRouterSemanticAdapter",
     "RateLimitError",
     "SemanticAnalysisError",
     "TranscriptChunk",

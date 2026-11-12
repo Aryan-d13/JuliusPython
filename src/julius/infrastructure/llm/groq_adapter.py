@@ -7,6 +7,7 @@ Supports qwen/qwen3.8-27b, structured JSON mode, boundary alignment, and automat
 import json
 from uuid import uuid4
 
+import httpx
 from groq import AsyncGroq, Groq, APIError
 from tenacity import (
     retry,
@@ -43,18 +44,22 @@ FALLBACK_GROQ_MODEL = "openai/gpt-oss-20b"
 
 
 class GroqSemanticAdapter(ISemanticAnalyzer):
-    """Groq high-speed LPU implementation of ISemanticAnalyzer using official Groq SDK."""
+    """Groq high-speed LPU implementation of ISemanticAnalyzer with OpenRouter fallback."""
 
     def __init__(
         self,
         api_key: str | None = None,
         model_name: str | None = None,
+        openrouter_api_key: str | None = None,
+        openrouter_model: str | None = None,
         chunker: TranscriptChunker | None = None,
         ranker: ClipRanker | None = None,
     ):
         settings = get_settings()
         self.api_key = api_key or settings.groq_api_key
         self.model_name = model_name or settings.groq_model or PRIMARY_GROQ_MODEL
+        self.openrouter_api_key = openrouter_api_key or settings.openrouter_api_key
+        self.openrouter_model = openrouter_model or settings.openrouter_model or "baidu/ernie-5.5-flash-preview:free"
         self.chunker = chunker or TranscriptChunker()
         self.ranker = ranker or ClipRanker()
 
@@ -197,7 +202,15 @@ class GroqSemanticAdapter(ISemanticAnalyzer):
         system_instruction: str,
         user_prompt: str,
     ) -> LLMSemanticAnalysisResponse:
-        """Executes Groq API invocation with JSON object mode and automatic model fallback."""
+        """Executes Groq API invocation with JSON object mode, model fallback, and OpenRouter tertiary fallback."""
+        # If Groq API key is missing but OpenRouter is configured, route directly to OpenRouter
+        if not self.api_key and self.openrouter_api_key:
+            logger.info(
+                "Groq API key not set; routing directly to OpenRouter fallback",
+                openrouter_model=self.openrouter_model,
+            )
+            return await self._call_openrouter(system_instruction, user_prompt)
+
         models_to_try = [self.model_name]
         if self.model_name != FALLBACK_GROQ_MODEL:
             models_to_try.append(FALLBACK_GROQ_MODEL)
@@ -251,17 +264,113 @@ class GroqSemanticAdapter(ISemanticAnalyzer):
 
             except Exception as exc:
                 err_msg = str(exc).lower()
-                if "429" in err_msg or "rate limit" in err_msg or "tokens per minute" in err_msg:
+                if (
+                    "429" in err_msg
+                    or "rate limit" in err_msg
+                    or "tokens per minute" in err_msg
+                    or "model_not_found" in err_msg
+                    or "decommissioned" in err_msg
+                    or "resource_exhausted" in err_msg
+                ):
                     logger.warning(
-                        "Groq rate limit encountered on model; trying fallback model",
+                        "Groq error encountered on model; trying next fallback",
                         model=model,
                         error=str(exc),
                     )
                     last_error = exc
                     continue
                 logger.error("Unhandled Groq API error", model=model, error=str(exc))
-                raise SemanticAnalysisError(f"Groq API request failed: {exc}") from exc
+                last_error = exc
+                break
+
+        # Fallback to OpenRouter if Groq candidate models failed or rate-limited
+        if self.openrouter_api_key:
+            try:
+                logger.warning(
+                    "Groq models failed or rate-limited; attempting OpenRouter fallback",
+                    openrouter_model=self.openrouter_model,
+                    groq_error=str(last_error),
+                )
+                return await self._call_openrouter(
+                    system_instruction=system_instruction,
+                    user_prompt=user_prompt,
+                )
+            except Exception as or_exc:
+                logger.error(
+                    "OpenRouter fallback failed after Groq errors",
+                    openrouter_model=self.openrouter_model,
+                    error=str(or_exc),
+                )
+                if last_error is None:
+                    last_error = or_exc
 
         if isinstance(last_error, json.JSONDecodeError):
             raise InvalidLlmResponseError(f"Groq output could not be parsed as JSON: {last_error}")
-        raise RateLimitError(f"Groq request failed across candidate models: {last_error}")
+        raise RateLimitError(f"Groq and OpenRouter requests failed across candidate models: {last_error}")
+
+    async def _call_openrouter(
+        self,
+        system_instruction: str,
+        user_prompt: str,
+    ) -> LLMSemanticAnalysisResponse:
+        """Executes completion via OpenRouter API with JSON mode and attribution headers."""
+        if not self.openrouter_api_key:
+            raise MissingApiKeyError("OpenRouter API key not configured")
+
+        headers = {
+            "Authorization": f"Bearer {self.openrouter_api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://julius.ai",
+            "X-Title": "Julius AI Video Automation",
+        }
+        payload = {
+            "model": self.openrouter_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        system_instruction
+                        + "\n\nCRITICAL: Output ONLY a valid JSON object matching the requested schema. "
+                        "Do NOT include markdown backticks or commentary."
+                    ),
+                },
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.3,
+        }
+
+        logger.debug("Dispatching completion to OpenRouter", model=self.openrouter_model)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            res = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=payload,
+            )
+            if res.status_code != 200:
+                raise SemanticAnalysisError(
+                    f"OpenRouter API request failed with status {res.status_code}: {res.text}"
+                )
+
+            body = res.json()
+            choices = body.get("choices", [])
+            if not choices:
+                raise InvalidLlmResponseError("OpenRouter returned no choices in response payload")
+
+            content = choices[0].get("message", {}).get("content", "")
+            if not content:
+                raise InvalidLlmResponseError(
+                    f"OpenRouter model {self.openrouter_model} returned empty content"
+                )
+
+            clean_content = content.strip()
+            if clean_content.startswith("```json"):
+                clean_content = clean_content[7:]
+            if clean_content.startswith("```"):
+                clean_content = clean_content[3:]
+            if clean_content.endswith("```"):
+                clean_content = clean_content[:-3]
+            clean_content = clean_content.strip()
+
+            data = json.loads(clean_content)
+            return LLMSemanticAnalysisResponse.model_validate(data)

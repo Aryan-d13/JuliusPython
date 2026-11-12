@@ -142,7 +142,7 @@ class Settings(BaseSettings):
     )
 
     # Semantic LLM Options
-    llm_provider: Literal["gemini", "groq", "openai", "heuristic"] = Field(
+    llm_provider: Literal["gemini", "groq", "openai", "openrouter", "heuristic"] = Field(
         default="gemini",
         validation_alias=AliasChoices("julius_llm_provider", "llm_provider"),
         description="Default cloud LLM provider for viral analysis",
@@ -162,6 +162,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("julius_openai_api_key", "openai_api_key"),
         description="OpenAI API key",
     )
+    openrouter_api_key: str | None = Field(
+        default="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",
+        validation_alias=AliasChoices("julius_openrouter_api_key", "openrouter_api_key"),
+        description="OpenRouter API key for LLM analysis fallback",
+    )
     gemini_model: str = Field(
         default="gemini-2.5-flash-lite",
         validation_alias=AliasChoices("julius_gemini_model", "gemini_model"),
@@ -176,6 +181,11 @@ class Settings(BaseSettings):
         default="gpt-4o-mini",
         validation_alias=AliasChoices("julius_openai_model", "openai_model"),
         description="OpenAI model name",
+    )
+    openrouter_model: str = Field(
+        default="baidu/ernie-5.5-flash-preview:free",
+        validation_alias=AliasChoices("julius_openrouter_model", "openrouter_model"),
+        description="OpenRouter model name (default: baidu/ernie-5.5-flash-preview:free)",
     )
 
     # Video Ingestion & Hardware Acceleration
