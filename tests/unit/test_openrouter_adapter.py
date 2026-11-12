@@ -185,3 +185,73 @@ async def test_openrouter_adapter_single_pass_on_long_transcript():
         assert len(clips) == 1
         assert clips[0].title == "Global OpenRouter Moment"
 
+
+@pytest.mark.asyncio
+async def test_openrouter_model_priority_failover(sample_transcript):
+    """Verify OpenRouter fails over across models in the exact priority order:
+    1. Baidu: ERNIE-5.5-Flash-Preview:free
+    2. nvidia/nemotron-3-ultra-550b-a55b:free
+    3. nvidia/nemotron-3.5-lightning:free
+    4. google/gemma-4-26b-a4b-it:free
+    """
+    adapter = OpenRouterSemanticAdapter(
+        api_key="sk-or-test-key",
+        model_name="baidu/ernie-5.5-flash-preview:free",
+    )
+
+    mock_resp_429 = MagicMock(status_code=429, text="Rate limit exceeded")
+    mock_resp_404 = MagicMock(status_code=404, text="Model not found")
+
+    success_payload = {
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 25.0,
+                "title": "Nemotron Lightning Clip",
+                "hook": "Testing Nemotron fallback",
+                "pov_en": "Nemotron lightning in action",
+                "pov_hi": "नेमोट्रॉन लाइटनिंग क्रियान्वित",
+                "summary": "Clip generated via nemotron-3.5-lightning",
+                "virality_score": 9.2,
+                "completeness_score": 9.0,
+                "category": "ai",
+                "language": "en",
+                "rationale": "High virality potential",
+                "tags": ["#nemotron"],
+            }
+        ]
+    }
+    mock_resp_success = MagicMock(
+        status_code=200,
+        json=MagicMock(return_value={"choices": [{"message": {"content": json.dumps(success_payload)}}]}),
+    )
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        # Call 1 (Baidu) -> 429
+        # Call 2 (Nemotron 3 Ultra) -> 404
+        # Call 3 (Nemotron 3.5 Lightning) -> 200 OK
+        mock_post.side_effect = [mock_resp_429, mock_resp_404, mock_resp_success]
+
+        clips = await adapter.extract_viral_clips(
+            job_id="job-or-failover",
+            transcript=sample_transcript,
+            max_clips=1,
+            min_duration_seconds=10.0,
+            max_duration_seconds=30.0,
+        )
+
+        assert mock_post.call_count == 3
+        # Check models sent in request payloads
+        call1_model = mock_post.call_args_list[0].kwargs["json"]["model"]
+        call2_model = mock_post.call_args_list[1].kwargs["json"]["model"]
+        call3_model = mock_post.call_args_list[2].kwargs["json"]["model"]
+
+        assert call1_model == "baidu/ernie-5.5-flash-preview:free"
+        assert call2_model == "nvidia/nemotron-3-ultra-550b-a55b:free"
+        assert call3_model == "nvidia/nemotron-3.5-lightning:free"
+
+        assert adapter.model_used == "nvidia/nemotron-3.5-lightning:free"
+        assert len(clips) == 1
+        assert clips[0].title == "Nemotron Lightning Clip"
+
+

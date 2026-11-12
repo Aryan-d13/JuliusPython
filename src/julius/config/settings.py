@@ -168,9 +168,9 @@ class Settings(BaseSettings):
         description="OpenRouter API key for LLM analysis fallback",
     )
     gemini_model: str = Field(
-        default="gemini-2.5-flash-lite",
+        default="gemini-3.5-flash-lite",
         validation_alias=AliasChoices("julius_gemini_model", "gemini_model"),
-        description="Gemini model name (default: gemini-2.5-flash-lite)",
+        description="Gemini model name (default: gemini-3.5-flash-lite)",
     )
     groq_model: str = Field(
         default="qwen/qwen3.8-27b",

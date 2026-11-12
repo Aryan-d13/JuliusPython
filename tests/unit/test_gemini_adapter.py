@@ -223,3 +223,62 @@ async def test_gemini_invalid_json_raises_error(mock_english_transcript: Transcr
             system_instruction="system",
             user_prompt="user",
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_model_fallback_from_3_5_to_3_1():
+    """Verify that when gemini-3.5-flash-lite fails, it automatically falls back to gemini-3.1-flash-lite."""
+    adapter = GeminiSemanticAdapter(
+        api_key="fake_key",
+        model_name="gemini-3.5-flash-lite",
+        fallback_model="gemini-3.1-flash-lite",
+    )
+
+    mock_client = MagicMock()
+    mock_generate = AsyncMock()
+
+    # First call (gemini-3.5-flash-lite) raises 404/not found
+    # Second call (gemini-3.1-flash-lite) succeeds
+    success_json = json.dumps({
+        "clips": [
+            {
+                "start_time": 0.0,
+                "end_time": 20.0,
+                "title": "Fallback 3.1 Clip",
+                "hook": "Testing fallback",
+                "pov_en": "Testing fallback to 3.1",
+                "pov_hi": "3.1 पर फॉलबैक का परीक्षण",
+                "summary": "Clip generated via 3.1 fallback",
+                "virality_score": 9.0,
+                "completeness_score": 9.0,
+                "category": "education",
+                "language": "en",
+                "rationale": "High retention moment",
+                "tags": ["#ai"],
+            }
+        ]
+    })
+    mock_success_resp = MagicMock(text=success_json)
+
+    mock_generate.side_effect = [
+        Exception("404 Model gemini-3.5-flash-lite not found"),
+        mock_success_resp,
+    ]
+    mock_client.aio.models.generate_content = mock_generate
+    adapter._client = mock_client
+
+    result = await adapter._call_gemini_with_retry(
+        system_instruction="system",
+        user_prompt="user",
+    )
+
+    assert mock_generate.await_count == 2
+    # Verify first call used 3.5, second used 3.1
+    first_call_model = mock_generate.call_args_list[0].kwargs["model"]
+    second_call_model = mock_generate.call_args_list[1].kwargs["model"]
+    assert first_call_model == "gemini-3.5-flash-lite"
+    assert second_call_model == "gemini-3.1-flash-lite"
+    assert adapter.model_used == "gemini-3.1-flash-lite"
+    assert len(result.clips) == 1
+    assert result.clips[0].title == "Fallback 3.1 Clip"
+

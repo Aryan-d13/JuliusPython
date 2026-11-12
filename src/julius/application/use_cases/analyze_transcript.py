@@ -137,7 +137,7 @@ class AnalyzeTranscriptUseCase:
                 max_duration_seconds=max_duration_seconds,
             )
             provider_used = self.target_provider
-            model_name = getattr(self.analyzer, "model_name", "unknown")
+            model_name = getattr(self.analyzer, "model_used", getattr(self.analyzer, "model_name", "unknown"))
             if not candidates:
                 raise ValueError("Semantic analyzer returned 0 candidates")
         except Exception as exc:
@@ -164,7 +164,7 @@ class AnalyzeTranscriptUseCase:
                         max_duration_seconds=max_duration_seconds,
                     )
                     provider_used = "groq-fallback"
-                    model_name = groq_adapter.model_name
+                    model_name = getattr(groq_adapter, "model_used", groq_adapter.model_name)
                 except Exception as groq_exc:
                     logger.warning(
                         "Groq fallback analysis also failed; proceeding to next fallback",
@@ -192,7 +192,7 @@ class AnalyzeTranscriptUseCase:
                         max_duration_seconds=max_duration_seconds,
                     )
                     provider_used = "openrouter-fallback"
-                    model_name = openrouter_adapter.model_name
+                    model_name = getattr(openrouter_adapter, "model_used", openrouter_adapter.model_name)
                 except Exception as or_exc:
                     logger.warning(
                         "OpenRouter fallback analysis also failed; proceeding to next fallback",

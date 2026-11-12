@@ -81,19 +81,26 @@ def repair_json_string(text: str) -> str:
         return cleaned
 
 
+PRIMARY_GEMINI_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_GEMINI_MODEL = "gemini-3.1-flash-lite"
+
+
 class GeminiSemanticAdapter(ISemanticAnalyzer):
-    """Google Gemini implementation of ISemanticAnalyzer."""
+    """Google Gemini implementation of ISemanticAnalyzer with multi-model fallback."""
 
     def __init__(
         self,
         api_key: str | None = None,
         model_name: str | None = None,
+        fallback_model: str | None = None,
         chunker: TranscriptChunker | None = None,
         ranker: ClipRanker | None = None,
     ):
         settings = get_settings()
         self.api_key = api_key or settings.gemini_api_key
-        self.model_name = model_name or settings.gemini_model
+        self.model_name = model_name or settings.gemini_model or PRIMARY_GEMINI_MODEL
+        self.fallback_model = fallback_model or FALLBACK_GEMINI_MODEL
+        self.model_used = self.model_name
         self.chunker = chunker or TranscriptChunker()
         self.ranker = ranker or ClipRanker()
 
@@ -282,66 +289,78 @@ Remember:
         system_instruction: str,
         user_prompt: str,
     ) -> LLMSemanticAnalysisResponse:
-        """Executes Gemini API invocation with structured JSON schema and exponential backoff."""
-        try:
-            config = types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                response_json_schema=CLIP_LIST_JSON_SCHEMA,
-                temperature=0.3,
-            )
+        """Executes Gemini API invocation with model fallback (3.5-flash-lite -> 3.1-flash-lite)."""
+        models_to_try = [self.model_name]
+        if self.fallback_model and self.fallback_model not in models_to_try:
+            models_to_try.append(self.fallback_model)
 
-            response = await self.client.aio.models.generate_content(
-                model=self.model_name,
-                contents=user_prompt,
-                config=config,
-            )
-
-            raw_text = (getattr(response, "text", "") or "").strip()
-            if not raw_text:
-                raise InvalidLlmResponseError("Gemini returned empty response text")
-
-            # Repair JSON with json_repair to cleanly resolve unescaped quotes or unterminated strings
-            repaired = repair_json_string(raw_text)
+        last_error = None
+        for model in models_to_try:
             try:
-                data = json.loads(repaired)
-            except Exception:
-                import json_repair
-                data = json_repair.loads(raw_text)
-
-            res = None
-            if isinstance(data, list):
-                res = LLMSemanticAnalysisResponse(
-                    clips=[LLMClipCandidate.model_validate(c) for c in data]
+                config = types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    response_json_schema=CLIP_LIST_JSON_SCHEMA,
+                    temperature=0.3,
                 )
-            elif isinstance(data, dict):
-                res = LLMSemanticAnalysisResponse.model_validate(data)
 
-            if res is None or not res.clips:
-                raise InvalidLlmResponseError("Gemini returned zero clip candidates")
+                logger.debug("Dispatching content generation to Gemini", model=model)
+                response = await self.client.aio.models.generate_content(
+                    model=model,
+                    contents=user_prompt,
+                    config=config,
+                )
 
-            return res
+                raw_text = (getattr(response, "text", "") or "").strip()
+                if not raw_text:
+                    raise InvalidLlmResponseError(f"Gemini model {model} returned empty response text")
 
-        except (RateLimitError, TimeoutError, MissingApiKeyError, InvalidLlmResponseError):
-            raise
-        except json.JSONDecodeError as exc:
-            logger.error("Failed to decode JSON from Gemini response", error=str(exc))
-            raise InvalidLlmResponseError(
-                f"Gemini output could not be parsed as JSON: {exc}"
-            ) from exc
-        except genai_errors.ServerError as exc:
-            logger.warning("Gemini 5xx ServerError; retrying", error=str(exc))
-            raise
-        except Exception as exc:
-            err_msg = str(exc).lower()
-            if "429" in err_msg or "quota" in err_msg or "rate limit" in err_msg:
+                repaired = repair_json_string(raw_text)
+                try:
+                    data = json.loads(repaired)
+                except Exception:
+                    import json_repair
+                    data = json_repair.loads(raw_text)
+
+                res = None
+                if isinstance(data, list):
+                    res = LLMSemanticAnalysisResponse(
+                        clips=[LLMClipCandidate.model_validate(c) for c in data]
+                    )
+                elif isinstance(data, dict):
+                    res = LLMSemanticAnalysisResponse.model_validate(data)
+
+                if res is None or not res.clips:
+                    raise InvalidLlmResponseError(f"Gemini model {model} returned zero clip candidates")
+
+                self.model_used = model
+                return res
+
+            except (MissingApiKeyError,):
+                raise
+            except json.JSONDecodeError as exc:
                 logger.warning(
-                    "Gemini rate limit encountered; initiating exponential backoff retry",
+                    "Failed to decode JSON from Gemini response; trying next model if available",
+                    model=model,
                     error=str(exc),
                 )
-                raise RateLimitError(f"Gemini rate limit exceeded: {exc}") from exc
-            if "503" in err_msg or "unavailable" in err_msg:
-                logger.warning("Gemini 503 unavailable; retrying", error=str(exc))
-                raise RateLimitError(f"Gemini service unavailable: {exc}") from exc
-            logger.error("Unhandled Gemini API error", error=str(exc))
-            raise SemanticAnalysisError(f"Gemini API request failed: {exc}") from exc
+                last_error = InvalidLlmResponseError(f"Gemini model {model} output could not be parsed: {exc}")
+                continue
+            except Exception as exc:
+                err_msg = str(exc).lower()
+                logger.warning(
+                    "Gemini error encountered on model; trying next model if available",
+                    model=model,
+                    error=str(exc),
+                )
+                if "429" in err_msg or "quota" in err_msg or "rate limit" in err_msg:
+                    last_error = RateLimitError(f"Gemini rate limit on {model}: {exc}")
+                else:
+                    last_error = exc
+                continue
+
+        if last_error:
+            if isinstance(last_error, (RateLimitError, InvalidLlmResponseError)):
+                raise last_error
+            raise SemanticAnalysisError(f"All Gemini models ({models_to_try}) failed: {last_error}") from last_error
+        raise SemanticAnalysisError(f"Gemini generation returned no output across models {models_to_try}")

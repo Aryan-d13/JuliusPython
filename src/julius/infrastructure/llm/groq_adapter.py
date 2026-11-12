@@ -40,7 +40,14 @@ from julius.infrastructure.llm.schemas import LLMSemanticAnalysisResponse
 logger = get_logger("julius.llm.groq")
 
 PRIMARY_GROQ_MODEL = "qwen/qwen3.8-27b"
-FALLBACK_GROQ_MODEL = "openai/gpt-oss-20b"
+FALLBACK_GROQ_MODEL = "openai/gpt-oss-120b"
+
+OPENROUTER_FALLBACK_MODELS = [
+    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "google/gemma-4-26b-a4b-it:free",
+]
 
 
 class GroqSemanticAdapter(ISemanticAnalyzer):
@@ -339,7 +346,7 @@ class GroqSemanticAdapter(ISemanticAnalyzer):
         system_instruction: str,
         user_prompt: str,
     ) -> LLMSemanticAnalysisResponse:
-        """Executes completion via OpenRouter API with JSON mode and attribution headers."""
+        """Executes completion via OpenRouter API with JSON mode and fallback through candidate models."""
         if not self.openrouter_api_key:
             raise MissingApiKeyError("OpenRouter API key not configured")
 
@@ -349,54 +356,83 @@ class GroqSemanticAdapter(ISemanticAnalyzer):
             "HTTP-Referer": "https://julius.ai",
             "X-Title": "Julius AI Video Automation",
         }
-        payload = {
-            "model": self.openrouter_model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        system_instruction
-                        + "\n\nCRITICAL: Output ONLY a valid JSON object matching the requested schema. "
-                        "Do NOT include markdown backticks or commentary."
-                    ),
-                },
-                {"role": "user", "content": user_prompt},
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.3,
-        }
 
-        logger.debug("Dispatching completion to OpenRouter", model=self.openrouter_model)
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            res = await client.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers=headers,
-                json=payload,
-            )
-            if res.status_code != 200:
-                raise SemanticAnalysisError(
-                    f"OpenRouter API request failed with status {res.status_code}: {res.text}"
-                )
+        models_to_try = [self.openrouter_model]
+        for m in OPENROUTER_FALLBACK_MODELS:
+            if m not in models_to_try:
+                models_to_try.append(m)
 
-            body = res.json()
-            choices = body.get("choices", [])
-            if not choices:
-                raise InvalidLlmResponseError("OpenRouter returned no choices in response payload")
+        last_error = None
+        for model in models_to_try:
+            payload = {
+                "model": model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            system_instruction
+                            + "\n\nCRITICAL: Output ONLY a valid JSON object matching the requested schema. "
+                            "Do NOT include markdown backticks or commentary."
+                        ),
+                    },
+                    {"role": "user", "content": user_prompt},
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.3,
+            }
 
-            content = choices[0].get("message", {}).get("content", "")
-            if not content:
-                raise InvalidLlmResponseError(
-                    f"OpenRouter model {self.openrouter_model} returned empty content"
-                )
+            logger.debug("Dispatching completion to OpenRouter", model=model)
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                try:
+                    res = await client.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                    )
+                except Exception as net_err:
+                    logger.warning("OpenRouter network error on model; trying next", model=model, error=str(net_err))
+                    last_error = net_err
+                    continue
 
-            clean_content = content.strip()
-            if clean_content.startswith("```json"):
-                clean_content = clean_content[7:]
-            if clean_content.startswith("```"):
-                clean_content = clean_content[3:]
-            if clean_content.endswith("```"):
-                clean_content = clean_content[:-3]
-            clean_content = clean_content.strip()
+                if res.status_code != 200:
+                    logger.warning(
+                        "OpenRouter API request failed; trying next fallback model",
+                        model=model,
+                        status_code=res.status_code,
+                        response=res.text[:200],
+                    )
+                    last_error = SemanticAnalysisError(f"OpenRouter ({model}) failed ({res.status_code}): {res.text}")
+                    continue
 
-            data = json.loads(clean_content)
-            return LLMSemanticAnalysisResponse.model_validate(data)
+                body = res.json()
+                choices = body.get("choices", [])
+                if not choices:
+                    last_error = InvalidLlmResponseError(f"OpenRouter {model} returned no choices")
+                    continue
+
+                content = choices[0].get("message", {}).get("content", "")
+                if not content:
+                    last_error = InvalidLlmResponseError(f"OpenRouter {model} returned empty content")
+                    continue
+
+                clean_content = content.strip()
+                if clean_content.startswith("```json"):
+                    clean_content = clean_content[7:]
+                if clean_content.startswith("```"):
+                    clean_content = clean_content[3:]
+                if clean_content.endswith("```"):
+                    clean_content = clean_content[:-3]
+                clean_content = clean_content.strip()
+
+                try:
+                    data = json.loads(clean_content)
+                    self.model_used = model
+                    return LLMSemanticAnalysisResponse.model_validate(data)
+                except Exception as parse_err:
+                    logger.warning("Failed to parse OpenRouter response; trying next", model=model, error=str(parse_err))
+                    last_error = parse_err
+                    continue
+
+        if last_error:
+            raise last_error
+        raise SemanticAnalysisError(f"All OpenRouter fallback models failed: {models_to_try}")
