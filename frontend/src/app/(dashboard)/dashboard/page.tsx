@@ -32,9 +32,13 @@ export default function DashboardOverviewPage() {
   const jobs = (data?.items || data?.jobs || []) as Job[];
   const totalJobs = data?.total ?? jobs.length;
 
-  const activeJobs = jobs.filter(
-    (j) => !["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)
-  );
+  const now = Date.now();
+  const activeJobs = jobs.filter((j) => {
+    if (["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)) return false;
+    const lastTime = new Date(j.updated_at || j.created_at).getTime();
+    if (!isNaN(lastTime) && now - lastTime > 15 * 60 * 1000) return false;
+    return true;
+  });
   const completedJobs = jobs.filter((j) => j.status === "COMPLETED");
   const totalClipsGenerated = jobs.reduce((acc, j) => acc + (j.clips_count || 0), 0);
 

@@ -267,6 +267,13 @@ async def list_jobs(
                     },
                 )
 
+    # Auto-reconcile abandoned jobs inactive for >15 minutes
+    if hasattr(repo, "reconcile_stale_jobs"):
+        try:
+            await repo.reconcile_stale_jobs(max_age_hours=0.25)
+        except Exception:
+            pass
+
     user_id = current_user.id if current_user else None
     jobs = await repo.list_jobs(status=parsed_status, user_id=user_id, limit=limit, offset=offset)
     total_count = await repo.count_jobs(status=parsed_status, user_id=user_id)

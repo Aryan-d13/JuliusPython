@@ -33,12 +33,16 @@ export function Sidebar({
 
   const [userMenuOpen, setUserMenuOpen] = React.useState(false);
 
-  // Compute live active jobs count for the badge
+  // Compute live active jobs count for the badge (excluding terminal and stale abandoned jobs)
   const activeJobsCount = React.useMemo(() => {
+    const now = Date.now();
     const items = jobList?.items || jobList?.jobs || [];
-    return items.filter(
-      (j) => !["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)
-    ).length;
+    return items.filter((j) => {
+      if (["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)) return false;
+      const lastTime = new Date(j.updated_at || j.created_at).getTime();
+      if (!isNaN(lastTime) && now - lastTime > 15 * 60 * 1000) return false;
+      return true;
+    }).length;
   }, [jobList]);
 
   // Total jobs count for the Plan usage bar
