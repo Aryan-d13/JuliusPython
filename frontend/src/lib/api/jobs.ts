@@ -1,5 +1,5 @@
 import { apiClient, API_BASE_URL } from "./client";
-import { Job, JobListResponse, JobResultsResponse } from "./types";
+import { Job, JobListResponse, JobResultsResponse, LibraryClip } from "./types";
 
 export interface SubmitJobUrlPayload {
   source_url: string;
@@ -99,6 +99,11 @@ export const jobsApi = {
 
   async getJobResults(jobId: string): Promise<JobResultsResponse> {
     const res = await apiClient.get<JobResultsResponse>(`/jobs/${jobId}/results`);
+    return res.data;
+  },
+
+  async getLibraryClips(): Promise<LibraryClip[]> {
+    const res = await apiClient.get<LibraryClip[]>("/jobs/clips");
     return res.data;
   },
 

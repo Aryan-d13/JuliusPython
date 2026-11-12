@@ -39,6 +39,14 @@ export interface Job {
   source_url: string | null;
   local_source_path: string | null;
   duration_seconds?: number;
+  media_metadata?: {
+    title?: string;
+    duration?: number;
+    thumbnail?: string;
+    channel?: string;
+    uploader?: string;
+    [key: string]: unknown;
+  };
   source_metadata?: {
     title?: string;
     duration?: number;
@@ -99,6 +107,25 @@ export interface RenderedClip {
   hook?: string;
   pov_en?: string;
   pov_hi?: string;
+  summary?: string;
+}
+
+export interface LibraryClip {
+  clip_id: string;
+  job_id: string;
+  job_title: string;
+  job_created_at: string;
+  job_url?: string;
+  video_language: string;
+  copy_language: string;
+  duration: number;
+  aspect_ratio: string;
+  thumbnail_url: string;
+  video_url: string;
+  hook?: string;
+  pov_en?: string;
+  pov_hi?: string;
+  virality_score?: number;
   summary?: string;
 }
 

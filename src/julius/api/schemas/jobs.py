@@ -65,6 +65,9 @@ class JobResponse(BaseModel):
     error_details: dict[str, Any] | None = Field(
         default=None, description="Structured failure diagnostics"
     )
+    media_metadata: dict[str, Any] | None = Field(
+        default=None, description="Technical media metadata including duration, resolution, title"
+    )
     clips_count: int = Field(default=0, description="Number of generated clips")
     created_at: datetime = Field(..., description="Job submission timestamp")
     updated_at: datetime = Field(..., description="Last status update timestamp")
@@ -90,11 +93,33 @@ class JobResponse(BaseModel):
             cancellation_requested=job.cancellation_requested,
             error_message=job.error_message,
             error_details=job.error_details,
+            media_metadata=job.media_metadata,
             clips_count=len(job.clips),
             created_at=job.created_at,
             updated_at=job.updated_at,
             completed_at=job.completed_at,
         )
+
+
+class LibraryClipResponse(BaseModel):
+    """Rendered clip item with parent job context for library browse/management."""
+
+    clip_id: str
+    job_id: str
+    job_title: str
+    job_created_at: str
+    job_url: str | None = None
+    video_language: str = "en"
+    copy_language: str = "en"
+    duration: float = 30.0
+    aspect_ratio: str = "9:16"
+    thumbnail_url: str
+    video_url: str
+    hook: str | None = None
+    pov_en: str | None = None
+    pov_hi: str | None = None
+    virality_score: int | None = None
+    summary: str | None = None
 
 
 class JobListResponse(BaseModel):

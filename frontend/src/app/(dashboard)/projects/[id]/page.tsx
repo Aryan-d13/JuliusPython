@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatDuration, formatRelativeTime } from "@/lib/utils";
+import { formatDuration, formatRelativeTime, getJobDisplayTitle } from "@/lib/utils";
 import { JobStatus, RenderedClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
@@ -171,10 +171,7 @@ function ProjectDetailContent() {
   }
 
   const isTerminal = activeStatus === "COMPLETED" || activeStatus === "FAILED" || activeStatus === "CANCELLED";
-  const sourceTitle =
-    job.source_url ||
-    job.local_source_path?.split(/[\\/]/).pop() ||
-    `Video Job ${job.id.substring(0, 8)}`;
+  const sourceTitle = getJobDisplayTitle(job);
 
   return (
     <div className="space-y-8">

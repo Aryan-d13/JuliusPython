@@ -1,21 +1,21 @@
 "use client";
 
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Layers,
   Search,
-  LayoutGrid,
-  List,
   Filter,
-  ArrowUpDown,
   Play,
   Download,
-  Copy,
   Share2,
-  MoreVertical,
-  Check,
-  Calendar,
+  Copy,
   ExternalLink,
+  Calendar,
+  Sparkles,
+  Check,
+  Grid,
+  List,
   Trash2,
   FolderPlus,
   Eye,
@@ -23,95 +23,88 @@ import {
   Clock,
   Globe,
   MessageSquare,
+  Loader2,
 } from "lucide-react";
-import { useJobs } from "@/hooks/use-jobs";
-import { Job, RenderedClip } from "@/lib/api/types";
+import { LibraryClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
-import { cn } from "@/lib/utils";
-
-interface LibraryClipItem {
-  jobId: string;
-  jobTitle: string;
-  jobDate: string;
-  jobUrl?: string;
-  videoLanguage: string;
-  povLanguage: string;
-  clip: RenderedClip;
-}
+import { cn, formatDuration } from "@/lib/utils";
 
 export default function LibraryPage() {
-  const { data: jobList } = useJobs({ limit: 100 });
+  const { data: clips = [], isLoading, refetch } = useQuery({
+    queryKey: ["libraryClips"],
+    queryFn: () => jobsApi.getLibraryClips(),
+  });
+
   const [searchQuery, setSearchQuery] = React.useState("");
   const [viewMode, setViewMode] = React.useState<"grid" | "list">("grid");
-  const [povFilter, setPovFilter] = React.useState("ALL");
+  const [povFilter, setPovFilter] = React.useState<"ALL" | "HIN" | "ENG">("ALL");
+  const [sortBy, setSortBy] = React.useState<"newest" | "virality" | "duration">("newest");
 
   // Selection state
   const [selectedClipId, setSelectedClipId] = React.useState<string | null>(null);
   const [checkedClipIds, setCheckedClipIds] = React.useState<string[]>([]);
 
-  // Flatten all rendered clips from all completed jobs
-  const allClips: LibraryClipItem[] = React.useMemo(() => {
-    const jobs = (jobList?.items || jobList?.jobs || []) as Job[];
-    const list: LibraryClipItem[] = [];
+  // Automatically select the first clip once data loads
+  React.useEffect(() => {
+    if (clips.length > 0 && !selectedClipId) {
+      setSelectedClipId(clips[0].clip_id);
+    }
+  }, [clips, selectedClipId]);
 
-    jobs.forEach((job) => {
-      const rendered = job.rendered_clips || [];
-      const jobDate = job.created_at
-        ? new Date(job.created_at).toLocaleDateString("en-US", {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          })
-        : "Nov 11, 2026 at 8:24 PM";
+  // Filter & Sort clips
+  const filteredClips = React.useMemo(() => {
+    let list = [...clips];
 
-      rendered.forEach((clip) => {
-        list.push({
-          jobId: job.id,
-          jobTitle: job.custom_job_id || "The Future of AI (Full Podcast)",
-          jobDate,
-          jobUrl: job.source_url || undefined,
-          videoLanguage: job.video_language || "English",
-          povLanguage: job.copy_language === "hi" ? "Hindi" : "English",
-          clip,
-        });
+    // Search filter
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((item) => {
+        const matchHook = item.hook?.toLowerCase().includes(q);
+        const matchPov =
+          item.pov_hi?.toLowerCase().includes(q) ||
+          item.pov_en?.toLowerCase().includes(q);
+        const matchJob = item.job_title?.toLowerCase().includes(q);
+        return matchHook || matchPov || matchJob;
       });
-    });
+    }
+
+    // Language / POV filter
+    if (povFilter === "HIN") {
+      list = list.filter((item) => item.copy_language === "hi" || item.pov_hi);
+    } else if (povFilter === "ENG") {
+      list = list.filter((item) => item.copy_language === "en" || !item.pov_hi);
+    }
+
+    // Sorting
+    if (sortBy === "virality") {
+      list.sort((a, b) => (b.virality_score || 0) - (a.virality_score || 0));
+    } else if (sortBy === "duration") {
+      list.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+    } else {
+      // Newest
+      list.sort(
+        (a, b) =>
+          new Date(b.job_created_at).getTime() - new Date(a.job_created_at).getTime()
+      );
+    }
 
     return list;
-  }, [jobList]);
+  }, [clips, searchQuery, povFilter, sortBy]);
 
-  // Set default selected clip
-  React.useEffect(() => {
-    if (allClips.length > 0 && !selectedClipId) {
-      setSelectedClipId(allClips[0].clip.clip_id);
-    }
-  }, [allClips, selectedClipId]);
+  // Counts for pills
+  const counts = React.useMemo(() => {
+    return {
+      all: clips.length,
+      hindi: clips.filter((c) => c.copy_language === "hi" || c.pov_hi).length,
+      english: clips.filter((c) => c.copy_language === "en" || !c.pov_hi).length,
+    };
+  }, [clips]);
 
-  // Filter clips by search and POV
-  const filteredClips = React.useMemo(() => {
-    return allClips.filter((item) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesHook = item.clip.hook?.toLowerCase().includes(q);
-        const matchesPov = item.clip.pov_hi?.toLowerCase().includes(q) || item.clip.pov_en?.toLowerCase().includes(q);
-        const matchesJob = item.jobTitle.toLowerCase().includes(q);
-        if (!matchesHook && !matchesPov && !matchesJob) return false;
-      }
-      if (povFilter !== "ALL") {
-        if (povFilter === "HIN" && item.povLanguage !== "Hindi") return false;
-        if (povFilter === "ENG" && item.povLanguage !== "English") return false;
-      }
-      return true;
-    });
-  }, [allClips, searchQuery, povFilter]);
-
-  // Active currently selected clip for the right panel
+  // Active currently selected clip for the right sticky panel
   const activeDetail = React.useMemo(() => {
-    return allClips.find((c) => c.clip.clip_id === selectedClipId) || allClips[0] || null;
-  }, [allClips, selectedClipId]);
+    return clips.find((c) => c.clip_id === selectedClipId) || clips[0] || null;
+  }, [clips, selectedClipId]);
 
   const toggleCheck = (clipId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -122,7 +115,7 @@ export default function LibraryPage() {
 
   const handleCopyLink = () => {
     if (!activeDetail) return;
-    const url = jobsApi.getClipVideoUrl(activeDetail.jobId, activeDetail.clip.clip_id);
+    const url = jobsApi.getClipVideoUrl(activeDetail.job_id, activeDetail.clip_id);
     navigator.clipboard.writeText(url);
     toast.info("Link Copied", "Video stream link copied to clipboard");
   };
@@ -130,75 +123,81 @@ export default function LibraryPage() {
   const handleDownloadActive = () => {
     if (!activeDetail) return;
     const link = document.createElement("a");
-    link.href = jobsApi.getClipVideoUrl(activeDetail.jobId, activeDetail.clip.clip_id);
-    link.download = `${activeDetail.clip.clip_id}.mp4`;
+    link.href = jobsApi.getClipVideoUrl(activeDetail.job_id, activeDetail.clip_id);
+    link.download = `${activeDetail.clip_id}.mp4`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success("Download Started", activeDetail.clip.hook || "MP4 video clip");
+    toast.success("Download Started", activeDetail.hook || "MP4 video clip");
   };
 
-  const handleBatchDownload = async () => {
+  const handleDownloadSelected = async () => {
     if (checkedClipIds.length === 0) return;
     toast.info("Batch Download", `Downloading ${checkedClipIds.length} clips...`);
-    for (const id of checkedClipIds) {
-      const match = allClips.find((c) => c.clip.clip_id === id);
-      if (match) {
-        const link = document.createElement("a");
-        link.href = jobsApi.getClipVideoUrl(match.jobId, match.clip.clip_id);
-        link.download = `${match.clip.clip_id}.mp4`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        await new Promise((r) => setTimeout(r, 400));
-      }
+    for (const clipId of checkedClipIds) {
+      const clipItem = clips.find((c) => c.clip_id === clipId);
+      if (!clipItem) continue;
+      const link = document.createElement("a");
+      link.href = jobsApi.getClipVideoUrl(clipItem.job_id, clipItem.clip_id);
+      link.download = `${clipItem.clip_id}.mp4`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      await new Promise((r) => setTimeout(r, 400));
     }
+    toast.success("Done", `Saved ${checkedClipIds.length} clips to your device.`);
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-24 relative">
-      {/* Header & Search Bar */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-            <Layers className="h-6 w-6 text-red-500" />
-            <span>Library</span>
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[#94A3B8]">
-            All your generated clips in one place. Browse, preview, download, and manage your content.
-          </p>
+    <div className="max-w-7xl mx-auto space-y-6 pb-24">
+      {/* Page Header */}
+      <div className="space-y-1">
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
+          <Layers className="h-6 w-6 text-red-500" />
+          <span>Clip <span className="text-red-500">Library</span></span>
+        </h1>
+        <p className="text-xs sm:text-sm text-[#94A3B8]">
+          All your generated clips in one place. Browse, preview, download, and manage your content.
+        </p>
+      </div>
+
+      {/* Top Search & Layout Controls Bar */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        {/* Search Input */}
+        <div className="relative flex-1 max-w-lg">
+          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#64748B]">
+            <Search className="h-4 w-4" />
+          </div>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search clips by hook, title, topic, or keywords..."
+            className="w-full rounded-xl border border-[#1A1F2E] bg-[#0E111A] pl-10 pr-4 py-2.5 text-xs text-white placeholder-[#64748B] focus:border-red-500 focus:outline-none transition-colors"
+          />
         </div>
 
-        {/* Search & Layout Toggles */}
-        <div className="flex items-center gap-3 w-full lg:w-auto">
-          {/* Search bar */}
-          <div className="relative flex-1 sm:w-80">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search clips by title, topic, or keywords..."
-              className="w-full rounded-xl border border-[#212738] bg-[#0E111A] pl-10 pr-3 py-2 text-xs text-white placeholder-[#64748B] focus:border-red-500 focus:outline-none"
-            />
-          </div>
-
-          {/* Grid/List View Switcher */}
-          <div className="flex items-center rounded-xl border border-[#212738] bg-[#0E111A] p-1">
+        {/* View Mode Toggle */}
+        <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex items-center rounded-xl border border-[#1A1F2E] bg-[#0E111A] p-1">
             <button
               onClick={() => setViewMode("grid")}
               className={cn(
                 "p-1.5 rounded-lg transition-colors cursor-pointer",
-                viewMode === "grid" ? "bg-red-600 text-white shadow-sm" : "text-[#64748B] hover:text-white"
+                viewMode === "grid"
+                  ? "bg-red-600 text-white shadow-sm"
+                  : "text-[#64748B] hover:text-white"
               )}
             >
-              <LayoutGrid className="h-4 w-4" />
+              <Grid className="h-4 w-4" />
             </button>
             <button
               onClick={() => setViewMode("list")}
               className={cn(
                 "p-1.5 rounded-lg transition-colors cursor-pointer",
-                viewMode === "list" ? "bg-red-600 text-white shadow-sm" : "text-[#64748B] hover:text-white"
+                viewMode === "list"
+                  ? "bg-red-600 text-white shadow-sm"
+                  : "text-[#64748B] hover:text-white"
               )}
             >
               <List className="h-4 w-4" />
@@ -218,7 +217,7 @@ export default function LibraryPage() {
               : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
           )}
         >
-          All Clips ({allClips.length || 24})
+          All Clips ({counts.all})
         </button>
 
         <button
@@ -230,7 +229,7 @@ export default function LibraryPage() {
               : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
           )}
         >
-          Hindi POV
+          Hindi POV ({counts.hindi})
         </button>
 
         <button
@@ -242,15 +241,19 @@ export default function LibraryPage() {
               : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
           )}
         >
-          English POV
+          English POV ({counts.english})
         </button>
 
         <div className="ml-auto flex items-center gap-2">
           <span className="text-[11px] text-[#64748B]">Sort:</span>
-          <select className="rounded-xl border border-[#212738] bg-[#0E111A] px-2.5 py-1 text-xs text-white appearance-none cursor-pointer focus:border-red-500 focus:outline-none">
-            <option>Newest First</option>
-            <option>Highest Virality</option>
-            <option>Longest Duration</option>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="rounded-xl border border-[#212738] bg-[#0E111A] px-2.5 py-1 text-xs text-white appearance-none cursor-pointer focus:border-red-500 focus:outline-none"
+          >
+            <option value="newest">Newest First</option>
+            <option value="virality">Highest Virality</option>
+            <option value="duration">Longest Duration</option>
           </select>
         </div>
       </div>
@@ -259,20 +262,24 @@ export default function LibraryPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Clips Grid */}
         <div className="lg:col-span-8">
-          {filteredClips.length > 0 ? (
+          {isLoading ? (
+            <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A]/50 p-16 text-center space-y-3">
+              <Loader2 className="mx-auto h-8 w-8 animate-spin text-red-500" />
+              <p className="text-xs text-[#94A3B8]">Loading your clips library...</p>
+            </div>
+          ) : filteredClips.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               {filteredClips.map((item) => {
-                const clip = item.clip;
-                const isSelected = selectedClipId === clip.clip_id;
-                const isChecked = checkedClipIds.includes(clip.clip_id);
-                const hook = clip.hook || "Engaging viral moment";
-                const pov = clip.pov_hi || clip.pov_en || hook;
-                const duration = clip.duration || 30;
+                const isSelected = selectedClipId === item.clip_id;
+                const isChecked = checkedClipIds.includes(item.clip_id);
+                const hook = item.hook || "Generated Short Clip";
+                const pov = item.pov_hi || item.pov_en || hook;
+                const duration = Math.round(item.duration || 30);
 
                 return (
                   <div
-                    key={clip.clip_id}
-                    onClick={() => setSelectedClipId(clip.clip_id)}
+                    key={item.clip_id}
+                    onClick={() => setSelectedClipId(item.clip_id)}
                     className={cn(
                       "group relative flex flex-col rounded-2xl overflow-hidden border bg-[#0E111A] cursor-pointer transition-all duration-200 hover:scale-[1.015] shadow-md",
                       isSelected
@@ -283,7 +290,7 @@ export default function LibraryPage() {
                     {/* 9:16 Thumbnail Container */}
                     <div className="relative aspect-[9/16] w-full overflow-hidden bg-black">
                       <img
-                        src={jobsApi.getClipThumbnailUrl(item.jobId, clip.clip_id)}
+                        src={jobsApi.getClipThumbnailUrl(item.job_id, item.clip_id)}
                         alt={hook}
                         className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                         onError={(e) => {
@@ -294,52 +301,55 @@ export default function LibraryPage() {
                       {/* Top Checkbox */}
                       <button
                         type="button"
-                        onClick={(e) => toggleCheck(clip.clip_id, e)}
+                        onClick={(e) => toggleCheck(item.clip_id, e)}
                         className={cn(
                           "absolute top-2.5 left-2.5 h-5 w-5 rounded-md border flex items-center justify-center transition-all z-10",
                           isChecked
-                            ? "bg-red-600 border-red-500 text-white shadow"
-                            : "border-white/30 bg-black/50 text-transparent hover:border-white"
+                            ? "bg-red-600 border-red-500 text-white shadow-sm"
+                            : "border-white/40 bg-black/50 text-transparent hover:border-white"
                         )}
                       >
                         <Check className="h-3 w-3 stroke-[3]" />
                       </button>
 
-                      {/* Dark overlay */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+                      {/* Gradient Backdrop */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
 
-                      {/* Burned Red POV Headline text */}
-                      <div className="absolute top-8 inset-x-2 text-center">
+                      {/* Burned Red POV Headline Preview */}
+                      <div className="absolute top-8 inset-x-2 text-center pointer-events-none">
                         <span className="font-extrabold text-[11px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
                           {pov}
                         </span>
                       </div>
 
-                      {/* Play button */}
+                      {/* Play Button Overlay */}
                       <div className="absolute inset-0 flex items-center justify-center">
                         <div className="h-9 w-9 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
                           <Play className="h-4 w-4 fill-current ml-0.5" />
                         </div>
                       </div>
 
-                      {/* Duration badge */}
-                      <div className="absolute bottom-2.5 right-2.5 rounded bg-black/80 px-1.5 py-0.2 text-[9px] font-mono text-white">
-                        0:{String(Math.round(duration)).padStart(2, "0")}
+                      {/* Duration Badge */}
+                      <div className="absolute bottom-2.5 right-2.5 rounded bg-black/85 px-1.5 py-0.5 text-[9px] font-mono text-white">
+                        0:{String(duration).padStart(2, "0")}
                       </div>
                     </div>
 
-                    {/* Card Footer */}
+                    {/* Card Footer Info */}
                     <div className="p-3 space-y-1.5">
-                      <p className="text-xs font-bold text-white truncate">{hook}</p>
-                      <div className="flex items-center justify-between text-[10px] text-[#64748B]">
-                        <span className="flex items-center gap-1">
-                          <Eye className="h-3 w-3" /> {clip.virality_score ? `${clip.virality_score * 120}` : "12.4K"}
+                      <h4 className="text-xs font-bold text-white truncate leading-snug">
+                        {hook}
+                      </h4>
+                      <p className="text-[10px] text-[#64748B] truncate">
+                        {item.job_title}
+                      </p>
+                      <div className="flex items-center justify-between pt-0.5 text-[10px] text-[#64748B]">
+                        <span className="flex items-center gap-1 text-[#94A3B8]">
+                          <Sparkles className="h-2.5 w-2.5 text-red-400" />
+                          <span>Virality: {item.virality_score || 9}/10</span>
                         </span>
-                        <span className="flex items-center gap-1">
-                          <Smartphone className="h-3 w-3" /> 9:16
-                        </span>
-                        <span className="rounded bg-[#161A26] px-1.5 py-0.2 text-[9px] font-semibold text-red-400 border border-red-500/20">
-                          {item.povLanguage === "Hindi" ? "HIN" : "ENG"}
+                        <span className="rounded bg-[#161A26] px-1.5 py-0.5 text-[9px] font-semibold text-red-400 border border-red-500/20">
+                          {item.copy_language === "hi" ? "HIN" : "ENG"}
                         </span>
                       </div>
                     </div>
@@ -348,11 +358,13 @@ export default function LibraryPage() {
               })}
             </div>
           ) : (
-            <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/50 p-12 text-center space-y-3">
+            <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/50 p-16 text-center space-y-3">
               <Layers className="mx-auto h-8 w-8 text-[#64748B]" />
-              <h4 className="text-sm font-semibold text-white">No clips in library</h4>
+              <h4 className="text-sm font-semibold text-white">No clips found</h4>
               <p className="text-xs text-[#94A3B8] max-w-sm mx-auto">
-                Completed video clips will automatically be organized here.
+                {searchQuery
+                  ? "No clips matched your search query. Try clearing the filter."
+                  : "Completed video clips will automatically be organized here."}
               </p>
             </div>
           )}
@@ -365,8 +377,8 @@ export default function LibraryPage() {
               {/* Top Video Player */}
               <div className="relative aspect-[9/16] w-full max-h-[380px] rounded-xl overflow-hidden bg-black shadow-lg border border-red-500/40">
                 <video
-                  key={activeDetail.clip.clip_id}
-                  src={jobsApi.getClipVideoUrl(activeDetail.jobId, activeDetail.clip.clip_id)}
+                  key={activeDetail.clip_id}
+                  src={jobsApi.getClipVideoUrl(activeDetail.job_id, activeDetail.clip_id)}
                   controls
                   autoPlay
                   playsInline
@@ -378,12 +390,12 @@ export default function LibraryPage() {
               {/* Clip Title & Stats */}
               <div>
                 <h3 className="text-base font-bold text-white leading-snug">
-                  {activeDetail.clip.hook || "AI Won't Replace You"}
+                  {activeDetail.hook || "Clip Preview"}
                 </h3>
                 <div className="flex items-center gap-4 text-xs text-[#94A3B8] mt-1.5">
                   <span className="flex items-center gap-1">
-                    <Eye className="h-3.5 w-3.5 text-red-400" />
-                    <span>{activeDetail.clip.virality_score ? `${activeDetail.clip.virality_score * 120}` : "12.4K"}</span>
+                    <Sparkles className="h-3.5 w-3.5 text-red-400" />
+                    <span>Score: {activeDetail.virality_score || 9}/10</span>
                   </span>
                   <span className="flex items-center gap-1">
                     <Smartphone className="h-3.5 w-3.5 text-red-400" />
@@ -391,7 +403,7 @@ export default function LibraryPage() {
                   </span>
                   <span className="flex items-center gap-1">
                     <Clock className="h-3.5 w-3.5 text-red-400" />
-                    <span>{Math.round(activeDetail.clip.duration || 56)}s</span>
+                    <span>{Math.round(activeDetail.duration || 30)}s</span>
                   </span>
                 </div>
               </div>
@@ -403,13 +415,13 @@ export default function LibraryPage() {
                     <div className="h-4 w-4 rounded bg-red-600 flex items-center justify-center shrink-0">
                       <Play className="h-2 w-2 fill-white text-white ml-0.2" />
                     </div>
-                    <span className="text-white font-medium truncate max-w-[200px]">
-                      {activeDetail.jobTitle}
+                    <span className="text-white font-medium truncate max-w-[200px]" title={activeDetail.job_title}>
+                      {activeDetail.job_title}
                     </span>
                   </div>
-                  {activeDetail.jobUrl && (
+                  {activeDetail.job_url && (
                     <a
-                      href={activeDetail.jobUrl}
+                      href={activeDetail.job_url}
                       target="_blank"
                       rel="noreferrer"
                       className="text-[#64748B] hover:text-white"
@@ -423,58 +435,51 @@ export default function LibraryPage() {
                   <span className="flex items-center gap-1.5">
                     <Calendar className="h-3 w-3" /> Date
                   </span>
-                  <span className="text-[#94A3B8]">{activeDetail.jobDate}</span>
+                  <span className="text-[#94A3B8]">
+                    {new Date(activeDetail.job_created_at).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                   <span className="flex items-center gap-1.5">
                     <Globe className="h-3 w-3" /> Video Language
                   </span>
-                  <span className="text-[#94A3B8]">{activeDetail.videoLanguage}</span>
+                  <span className="text-white font-medium capitalize">
+                    {activeDetail.video_language}
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                   <span className="flex items-center gap-1.5">
                     <MessageSquare className="h-3 w-3" /> POV Language
                   </span>
-                  <span className="text-[#94A3B8]">{activeDetail.povLanguage}</span>
+                  <span className="text-red-400 font-medium">
+                    {activeDetail.copy_language === "hi" ? "Hindi" : "English"}
+                  </span>
                 </div>
               </div>
 
               {/* Action Buttons */}
-              <div className="border-t border-[#1C2130] pt-3 space-y-2">
-                <div className="flex items-center gap-2">
+              <div className="space-y-2 pt-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={handleDownloadActive}
-                    className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-red-700 py-2.5 text-xs font-bold text-white hover:from-red-500 hover:to-red-600 transition-all cursor-pointer shadow-md shadow-red-950/40 border border-red-500/40"
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 to-red-500 py-2.5 text-xs font-bold text-white shadow-md shadow-red-950/40 hover:brightness-110 transition-all cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Download</span>
+                    <span>Download MP4</span>
                   </button>
 
                   <button
                     onClick={handleCopyLink}
-                    className="flex-1 flex items-center justify-center gap-2 rounded-xl border border-[#212738] bg-[#121520] py-2.5 text-xs font-semibold text-[#94A3B8] hover:text-white hover:border-[#283045] transition-all cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-[#212738] bg-[#121520] py-2.5 text-xs font-semibold text-[#94A3B8] hover:text-white hover:border-red-500/40 transition-colors cursor-pointer"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     <span>Copy Link</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => toast.info("Share Clip", "Shareable clip URL copied")}
-                    className="flex-1 flex items-center justify-center gap-2 rounded-xl border border-[#212738] bg-[#121520] py-2 text-xs font-semibold text-[#94A3B8] hover:text-white transition-colors cursor-pointer"
-                  >
-                    <Share2 className="h-3.5 w-3.5" />
-                    <span>Share</span>
-                  </button>
-
-                  <button
-                    onClick={() => toast.info("More Options", "Clip metadata and settings")}
-                    className="rounded-xl border border-[#212738] bg-[#121520] p-2 text-[#94A3B8] hover:text-white transition-colors cursor-pointer"
-                  >
-                    <MoreVertical className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -487,45 +492,36 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {/* Floating Bottom Selection Bar (when items checked) */}
+      {/* Floating Bottom Selection Bar */}
       {checkedClipIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 rounded-full border border-red-500/50 bg-[#0E111A]/95 px-6 py-3 shadow-2xl shadow-red-950/80 backdrop-blur-xl animate-in fade-in slide-in-from-bottom-4 duration-200">
-          <div className="flex items-center gap-2 text-xs font-bold text-white">
-            <div className="h-4 w-4 rounded bg-red-600 flex items-center justify-center text-white text-[10px]">
-              <Check className="h-3 w-3" />
+        <div className="fixed bottom-6 inset-x-0 z-30 flex justify-center px-4 animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <div className="flex items-center gap-4 rounded-2xl border border-red-500/50 bg-[#0E111A]/95 backdrop-blur-xl px-5 py-3 shadow-2xl shadow-red-950/50 text-xs">
+            <div className="flex items-center gap-2 text-white font-semibold">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-[10px]">
+                {checkedClipIds.length}
+              </span>
+              <span>{checkedClipIds.length} clip{checkedClipIds.length > 1 ? "s" : ""} selected</span>
             </div>
-            <span>
-              {checkedClipIds.length} clip{checkedClipIds.length > 1 ? "s" : ""} selected
-            </span>
+
+            <div className="h-4 w-px bg-[#262D42]" />
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleDownloadSelected}
+                className="flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-1.5 font-bold text-white hover:bg-red-500 transition-colors cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download ({checkedClipIds.length})</span>
+              </button>
+
+              <button
+                onClick={() => setCheckedClipIds([])}
+                className="flex items-center gap-1.5 rounded-xl border border-[#212738] bg-[#121520] px-3 py-1.5 text-[#94A3B8] hover:text-white transition-colors cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
           </div>
-
-          <div className="h-4 w-[1px] bg-[#212738]" />
-
-          <button
-            onClick={handleBatchDownload}
-            className="flex items-center gap-1.5 rounded-full bg-red-600 hover:bg-red-500 px-3.5 py-1 text-xs font-bold text-white transition-colors cursor-pointer shadow-sm"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Download ({checkedClipIds.length})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              toast.success("Added to Collection", `Saved ${checkedClipIds.length} clips`);
-              setCheckedClipIds([]);
-            }}
-            className="flex items-center gap-1.5 rounded-full border border-[#212738] bg-[#141824] hover:bg-[#1E2436] px-3.5 py-1 text-xs font-semibold text-white transition-colors cursor-pointer"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span>Add to Collection</span>
-          </button>
-
-          <button
-            onClick={() => setCheckedClipIds([])}
-            className="text-xs text-[#64748B] hover:text-white transition-colors cursor-pointer"
-          >
-            Clear
-          </button>
         </div>
       )}
     </div>

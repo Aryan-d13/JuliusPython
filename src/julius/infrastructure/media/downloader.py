@@ -422,6 +422,21 @@ class MediaDownloader:
         def _run_ydl():
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=True)
+                # Persist extracted video metadata for job presentation
+                if info and isinstance(info, dict):
+                    v_meta = {
+                        "title": info.get("title"),
+                        "thumbnail": info.get("thumbnail"),
+                        "duration": info.get("duration"),
+                        "uploader": info.get("uploader"),
+                    }
+                    try:
+                        (job_scratch / "video_meta.json").write_text(
+                            json.dumps(v_meta), encoding="utf-8"
+                        )
+                    except Exception:
+                        pass
+
                 filename = ydl.prepare_filename(info)
                 # If merged into mp4, update target
                 if not Path(filename).exists() and Path(filename).with_suffix(".mp4").exists():

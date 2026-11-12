@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
-import { cn } from "@/lib/utils";
+import { cn, extractYouTubeId } from "@/lib/utils";
 
 export function CreateJobForm() {
   const router = useRouter();
@@ -500,25 +500,41 @@ export function CreateJobForm() {
 
             {/* 3D Vertical Clip Mockup Preview */}
             <div className="relative pt-2 flex justify-center">
-              <div className="relative aspect-[9/16] w-40 rounded-xl border-2 border-red-500/80 shadow-lg shadow-red-950/50 overflow-hidden bg-black group">
-                <img
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80"
-                  alt="Clip preview"
-                  className="h-full w-full object-cover brightness-85"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
-
-                {/* Play Button Overlay */}
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="h-9 w-9 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-lg">
-                    <Play className="h-4 w-4 fill-current ml-0.5" />
-                  </div>
-                </div>
-
-                {/* Duration Badge */}
-                <div className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-white">
-                  0:56
-                </div>
+              <div className="relative aspect-[9/16] w-40 rounded-xl border-2 border-red-500/80 shadow-lg shadow-red-950/50 overflow-hidden bg-[#0A0C14] group flex items-center justify-center">
+                {(() => {
+                  const ytId = extractYouTubeId(youtubeUrl);
+                  const previewThumb = ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : null;
+                  if (previewThumb) {
+                    return (
+                      <>
+                        <img
+                          src={previewThumb}
+                          alt="Video thumbnail"
+                          className="h-full w-full object-cover brightness-85"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-9 w-9 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-lg">
+                            <Play className="h-4 w-4 fill-current ml-0.5" />
+                          </div>
+                        </div>
+                        <div className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-white">
+                          9:16
+                        </div>
+                      </>
+                    );
+                  }
+                  return (
+                    <div className="flex flex-col items-center justify-center p-4 text-center space-y-2">
+                      <div className="h-10 w-10 rounded-full bg-red-600/20 text-red-500 border border-red-500/30 flex items-center justify-center">
+                        <Film className="h-5 w-5" />
+                      </div>
+                      <span className="text-[10px] text-[#94A3B8] font-medium leading-tight">
+                        {inputMode === "youtube" ? "Paste URL to preview" : "Select video to preview"}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

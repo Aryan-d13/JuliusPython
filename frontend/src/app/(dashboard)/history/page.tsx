@@ -8,32 +8,33 @@ import {
   Search,
   Filter,
   ArrowUpDown,
-  Play,
-  Download,
-  FolderOpen,
-  MoreVertical,
-  ChevronDown,
-  ChevronUp,
-  CheckCircle2,
-  XCircle,
-  Calendar,
+  ExternalLink,
   Layers,
   Globe,
   MessageSquare,
-  ExternalLink,
+  CheckCircle2,
+  AlertTriangle,
+  Play,
+  Download,
+  FolderOpen,
+  ChevronDown,
+  ChevronUp,
   Film,
-  Eye,
+  Calendar,
+  Sparkles,
   Smartphone,
+  Eye,
   Check,
-  Copy,
+  Loader2,
+  FileVideo,
 } from "lucide-react";
-import { useJobs } from "@/hooks/use-jobs";
+import { useJobs, useJobResults } from "@/hooks/use-jobs";
 import { Job, RenderedClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, formatDuration, getJobDisplayTitle, getJobThumbnail } from "@/lib/utils";
 
 // Expandable Job History Card
 function HistoryJobCard({
@@ -49,16 +50,25 @@ function HistoryJobCard({
   const [isExpanded, setIsExpanded] = React.useState(isInitiallyExpanded);
   const [isDownloadingAll, setIsDownloadingAll] = React.useState(false);
 
-  const clips = job.rendered_clips || [];
-  const hasClips = clips.length > 0;
+  // Fetch real clips when expanded and job is completed
+  const { data: results, isLoading: isLoadingResults } = useJobResults(
+    job.id,
+    isExpanded && job.status === "COMPLETED"
+  );
+
+  const clips = results?.rendered_clips || [];
   const isFailed = job.status === "FAILED";
 
+  const displayTitle = getJobDisplayTitle(job);
+  const thumbnailSrc = getJobThumbnail(job);
+  const durationStr = formatDuration(job.media_metadata?.duration);
+
   const displayUrl = job.source_url
-    ? job.source_url.replace("https://www.", "").replace("https://", "")
+    ? job.source_url.replace(/^https?:\/\/(www\.)?/, "")
     : "Local File Upload";
 
   const formattedDate = React.useMemo(() => {
-    if (!job.created_at) return "Nov 11, 2026 at 8:24 PM";
+    if (!job.created_at) return "Recent";
     try {
       const d = new Date(job.created_at);
       return d.toLocaleDateString("en-US", {
@@ -69,7 +79,7 @@ function HistoryJobCard({
         minute: "2-digit",
       });
     } catch {
-      return "Nov 11, 2026 at 8:24 PM";
+      return "Recent";
     }
   }, [job.created_at]);
 
@@ -78,7 +88,6 @@ function HistoryJobCard({
     setIsDownloadingAll(true);
     toast.info("Downloading clips...", `Starting batch download of ${clips.length} MP4 files`);
     try {
-      // Trigger download for each clip sequentially
       for (const clip of clips) {
         const link = document.createElement("a");
         link.href = jobsApi.getClipVideoUrl(job.id, clip.clip_id);
@@ -88,7 +97,7 @@ function HistoryJobCard({
         document.body.removeChild(link);
         await new Promise((r) => setTimeout(r, 400));
       }
-      toast.success("Download Complete", `Saved ${clips.length} clips to downloads`);
+      toast.success("Download Complete", `Saved ${clips.length} clips to your device`);
     } catch (err: any) {
       toast.error("Download Failed", err.message);
     } finally {
@@ -105,29 +114,36 @@ function HistoryJobCard({
           <div className="flex items-start gap-4 min-w-0 flex-1">
             {/* Thumbnail Box */}
             <div className="relative aspect-video w-32 sm:w-40 rounded-xl overflow-hidden bg-black shrink-0 border border-[#212738]">
-              <img
-                src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80"
-                alt="Job video"
-                className="h-full w-full object-cover brightness-85"
-              />
+              {thumbnailSrc ? (
+                <img
+                  src={thumbnailSrc}
+                  alt={displayTitle}
+                  className="h-full w-full object-cover brightness-90"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = "none";
+                  }}
+                />
+              ) : (
+                <div className="h-full w-full flex items-center justify-center bg-[#121520] text-[#64748B]">
+                  <FileVideo className="h-6 w-6" />
+                </div>
+              )}
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="h-7 w-7 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center text-white shadow">
                   <Play className="h-3 w-3 fill-current ml-0.5" />
                 </div>
               </div>
-              <div className="absolute bottom-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.2 text-[9px] font-mono text-white">
-                {job.duration_seconds
-                  ? `${Math.floor(job.duration_seconds / 60)}:${String(
-                      Math.floor(job.duration_seconds % 60)
-                    ).padStart(2, "0")}`
-                  : "1:42:08"}
-              </div>
+              {durationStr && durationStr !== "0:00" && (
+                <div className="absolute bottom-1.5 right-1.5 rounded bg-black/85 px-1.5 py-0.5 text-[9px] font-mono text-white">
+                  {durationStr}
+                </div>
+              )}
             </div>
 
             {/* Title & Metadata */}
             <div className="min-w-0 flex-1 space-y-2">
-              <h3 className="text-sm sm:text-base font-bold text-white truncate leading-snug">
-                {job.custom_job_id || "The Future of AI (Full Podcast)"}
+              <h3 className="text-sm sm:text-base font-bold text-white truncate leading-snug" title={displayTitle}>
+                {displayTitle}
               </h3>
 
               {/* Source Link */}
@@ -151,14 +167,17 @@ function HistoryJobCard({
                   <Calendar className="h-3 w-3 text-[#64748B]" />
                   <span>{formattedDate}</span>
                 </span>
+
                 <span className="flex items-center gap-1 text-[11px]">
                   <Layers className="h-3 w-3 text-[#64748B]" />
-                  <span>{clips.length || job.target_clip_count || 5} clips</span>
+                  <span>{job.clips_count || clips.length || job.target_clip_count || 5} clips</span>
                 </span>
-                <span className="flex items-center gap-1 text-[11px]">
+
+                <span className="flex items-center gap-1 text-[11px] capitalize">
                   <Globe className="h-3 w-3 text-[#64748B]" />
                   <span>{job.video_language || "English"}</span>
                 </span>
+
                 <span className="flex items-center gap-1 text-[11px]">
                   <MessageSquare className="h-3 w-3 text-[#64748B]" />
                   <span>{job.copy_language === "hi" ? "Hindi (POV)" : "English (POV)"}</span>
@@ -167,17 +186,22 @@ function HistoryJobCard({
             </div>
           </div>
 
-          {/* Right Status Badge & Actions */}
+          {/* Status Badge & Accordion Toggle */}
           <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
-            {isFailed ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-400">
-                <XCircle className="h-3.5 w-3.5" />
-                <span>Failed</span>
-              </span>
-            ) : (
+            {job.status === "COMPLETED" ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Completed</span>
+              </span>
+            ) : job.status === "FAILED" ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-400">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Failed</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-400">
+                <Clock className="h-3.5 w-3.5" />
+                <span>{job.status}</span>
               </span>
             )}
 
@@ -193,49 +217,6 @@ function HistoryJobCard({
             </button>
           </div>
         </div>
-
-        {/* 5-Stage Completed Flow (visible when expanded) */}
-        {isExpanded && !isFailed && (
-          <div className="pt-2 border-t border-[#161A26]">
-            <div className="grid grid-cols-5 gap-2 text-center text-xs">
-              <div className="flex flex-col items-center">
-                <div className="h-7 w-7 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-1">
-                  <Check className="h-3.5 w-3.5" />
-                </div>
-                <span className="font-bold text-white text-[10px]">Pending</span>
-                <span className="text-[9px] text-[#64748B]">✓ Done</span>
-              </div>
-              <div className="flex flex-col items-center">
-                <div className="h-7 w-7 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-1">
-                  <Check className="h-3.5 w-3.5" />
-                </div>
-                <span className="font-bold text-white text-[10px]">Downloading</span>
-                <span className="text-[9px] text-[#64748B]">✓ Done</span>
-              </div>
-              <div className="flex flex-col items-center">
-                <div className="h-7 w-7 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-1">
-                  <Check className="h-3.5 w-3.5" />
-                </div>
-                <span className="font-bold text-white text-[10px]">Transcribing</span>
-                <span className="text-[9px] text-[#64748B]">✓ Done</span>
-              </div>
-              <div className="flex flex-col items-center">
-                <div className="h-7 w-7 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-1">
-                  <Check className="h-3.5 w-3.5" />
-                </div>
-                <span className="font-bold text-white text-[10px]">Analysing</span>
-                <span className="text-[9px] text-[#64748B]">✓ Done</span>
-              </div>
-              <div className="flex flex-col items-center">
-                <div className="h-7 w-7 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-1">
-                  <Check className="h-3.5 w-3.5" />
-                </div>
-                <span className="font-bold text-white text-[10px]">Rendering</span>
-                <span className="text-[9px] text-[#64748B]">✓ Done</span>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Generated Clips Gallery (when expanded) */}
@@ -246,19 +227,21 @@ function HistoryJobCard({
             <div className="flex items-center gap-2">
               <Film className="h-4 w-4 text-red-400" />
               <h4 className="text-sm font-bold text-white">
-                Generated Clips ({clips.length})
+                Generated Clips ({clips.length > 0 ? clips.length : job.clips_count || 0})
               </h4>
             </div>
 
             <div className="flex items-center gap-2.5">
-              <button
-                onClick={handleDownloadAll}
-                disabled={isDownloadingAll}
-                className="flex items-center gap-1.5 rounded-xl border border-[#212738] bg-[#121520] px-3 py-1.5 text-xs font-semibold text-white hover:border-red-500/40 hover:bg-[#181D2C] transition-colors cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5 text-red-400" />
-                <span>Download All</span>
-              </button>
+              {clips.length > 0 && (
+                <button
+                  onClick={handleDownloadAll}
+                  disabled={isDownloadingAll}
+                  className="flex items-center gap-1.5 rounded-xl border border-[#212738] bg-[#121520] px-3 py-1.5 text-xs font-semibold text-white hover:border-red-500/40 hover:bg-[#181D2C] transition-colors cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 text-red-400" />
+                  <span>Download All</span>
+                </button>
+              )}
 
               <button
                 onClick={() => router.push("/library")}
@@ -271,75 +254,87 @@ function HistoryJobCard({
           </div>
 
           {/* Clips Grid / Carousel */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-            {clips.map((clip, idx) => {
-              const hook = clip.hook || `Clip ${idx + 1}`;
-              const povText = clip.pov_hi || clip.pov_en || hook;
-              const duration = clip.duration || 30;
+          {isLoadingResults ? (
+            <div className="py-8 text-center space-y-2">
+              <Loader2 className="mx-auto h-6 w-6 animate-spin text-red-500" />
+              <p className="text-xs text-[#94A3B8]">Loading rendered clips...</p>
+            </div>
+          ) : clips.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+              {clips.map((clip, idx) => {
+                const hook = clip.hook || `Clip ${idx + 1}`;
+                const povText = clip.pov_hi || clip.pov_en || hook;
+                const duration = Math.round(clip.duration || 30);
 
-              return (
-                <div
-                  key={clip.clip_id}
-                  onClick={() => onOpenClipModal(clip, job)}
-                  className={cn(
-                    "group relative flex flex-col rounded-xl overflow-hidden border bg-[#0E111A] cursor-pointer transition-all duration-200 hover:scale-[1.02]",
-                    idx === 0
-                      ? "border-red-500 shadow-lg shadow-red-950/40"
-                      : "border-[#1F2638] hover:border-red-500/60"
-                  )}
-                >
-                  {/* 9:16 Aspect ratio container */}
-                  <div className="relative aspect-[9/16] w-full overflow-hidden bg-black">
-                    <img
-                      src={jobsApi.getClipThumbnailUrl(job.id, clip.clip_id)}
-                      alt={hook}
-                      className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = "none";
-                      }}
-                    />
+                return (
+                  <div
+                    key={clip.clip_id}
+                    onClick={() => onOpenClipModal(clip, job)}
+                    className={cn(
+                      "group relative flex flex-col rounded-xl overflow-hidden border bg-[#0E111A] cursor-pointer transition-all duration-200 hover:scale-[1.02]",
+                      idx === 0
+                        ? "border-red-500 shadow-lg shadow-red-950/40"
+                        : "border-[#1F2638] hover:border-red-500/60"
+                    )}
+                  >
+                    {/* 9:16 Aspect ratio container */}
+                    <div className="relative aspect-[9/16] w-full overflow-hidden bg-black">
+                      <img
+                        src={jobsApi.getClipThumbnailUrl(job.id, clip.clip_id)}
+                        alt={hook}
+                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = "none";
+                        }}
+                      />
 
-                    {/* Dark gradient overlay */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+                      {/* Dark gradient overlay */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
 
-                    {/* Burned Red POV Headline Preview */}
-                    <div className="absolute top-3 inset-x-2 text-center">
-                      <span className="font-extrabold text-[10px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-                        {povText}
-                      </span>
-                    </div>
+                      {/* Burned Red POV Headline Preview */}
+                      <div className="absolute top-3 inset-x-2 text-center pointer-events-none">
+                        <span className="font-extrabold text-[10px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                          {povText}
+                        </span>
+                      </div>
 
-                    {/* Play button */}
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="h-8 w-8 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
-                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                      {/* Play button */}
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-8 w-8 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                        </div>
+                      </div>
+
+                      {/* Duration badge */}
+                      <div className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-white">
+                        0:{String(duration).padStart(2, "0")}
                       </div>
                     </div>
 
-                    {/* Duration badge */}
-                    <div className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.2 text-[9px] font-mono text-white">
-                      0:{String(Math.round(duration)).padStart(2, "0")}
+                    {/* Card Footer Info */}
+                    <div className="p-2.5 space-y-1">
+                      <p className="text-[11px] font-bold text-white truncate" title={hook}>
+                        {String(idx + 1).padStart(2, "0")}. {hook}
+                      </p>
+                      <div className="flex items-center justify-between text-[10px] text-[#64748B]">
+                        <span className="flex items-center gap-1 text-[#94A3B8]">
+                          <Sparkles className="h-2.5 w-2.5 text-red-400" />
+                          <span>Virality: {clip.virality_score || 9}/10</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <Smartphone className="h-2.5 w-2.5" /> 9:16
+                        </span>
+                      </div>
                     </div>
                   </div>
-
-                  {/* Card Footer Info */}
-                  <div className="p-2.5 space-y-1">
-                    <p className="text-[11px] font-bold text-white truncate">
-                      {String(idx + 1).padStart(2, "0")}. {hook}
-                    </p>
-                    <div className="flex items-center justify-between text-[10px] text-[#64748B]">
-                      <span className="flex items-center gap-1">
-                        <Eye className="h-2.5 w-2.5" /> {clip.virality_score ? `${clip.virality_score * 120}` : "12.4K"}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Smartphone className="h-2.5 w-2.5" /> 9:16
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-6 text-center text-xs text-[#94A3B8]">
+              No rendered clips available for this job yet.
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -360,10 +355,11 @@ export default function JobHistoryPage() {
       // Search matching
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
+        const title = getJobDisplayTitle(j).toLowerCase();
         const matchesUrl = j.source_url?.toLowerCase().includes(q);
         const matchesId = j.id.toLowerCase().includes(q);
         const matchesCustom = j.custom_job_id?.toLowerCase().includes(q);
-        if (!matchesUrl && !matchesId && !matchesCustom) return false;
+        if (!title.includes(q) && !matchesUrl && !matchesId && !matchesCustom) return false;
       }
 
       // Status matching
@@ -387,46 +383,36 @@ export default function JobHistoryPage() {
           </p>
         </div>
 
-        {/* Search & Filter Controls */}
+        {/* Search & Filters */}
         <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
-          {/* Search Input */}
+          {/* Search Box */}
           <div className="relative flex-1 sm:w-64">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#64748B]" />
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#64748B]">
+              <Search className="h-3.5 w-3.5" />
+            </div>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search jobs, videos, or topics..."
-              className="w-full rounded-xl border border-[#212738] bg-[#0E111A] pl-9 pr-3 py-2 text-xs text-white placeholder-[#64748B] focus:border-red-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#1A1F2E] bg-[#0E111A] pl-9 pr-3 py-2 text-xs text-white placeholder-[#64748B] focus:border-red-500 focus:outline-none transition-colors"
             />
           </div>
 
           {/* Status Dropdown */}
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-xl border border-[#212738] bg-[#0E111A] px-3 py-2 text-xs text-white appearance-none cursor-pointer pr-8 focus:border-red-500 focus:outline-none"
-            >
-              <option value="ALL">All Status</option>
-              <option value="COMPLETED">Completed</option>
-              <option value="FAILED">Failed</option>
-            </select>
-            <Filter className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-[#64748B] pointer-events-none" />
-          </div>
-
-          {/* Sort Dropdown */}
-          <div className="relative">
-            <select className="rounded-xl border border-[#212738] bg-[#0E111A] px-3 py-2 text-xs text-white appearance-none cursor-pointer pr-8 focus:border-red-500 focus:outline-none">
-              <option>Newest First</option>
-              <option>Oldest First</option>
-            </select>
-            <ArrowUpDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-[#64748B] pointer-events-none" />
-          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-[#1A1F2E] bg-[#0E111A] px-3 py-2 text-xs text-white appearance-none cursor-pointer focus:border-red-500 focus:outline-none"
+          >
+            <option value="ALL">All Status</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="FAILED">Failed</option>
+          </select>
         </div>
       </div>
 
-      {/* History Cards List */}
+      {/* History Jobs List */}
       <div className="space-y-4">
         {filteredJobs.length > 0 ? (
           filteredJobs.map((job, idx) => (
@@ -434,28 +420,30 @@ export default function JobHistoryPage() {
               key={job.id}
               job={job}
               isInitiallyExpanded={idx === 0}
-              onOpenClipModal={(clip, j) => setSelectedClipModal({ clip, job: j })}
+              onOpenClipModal={(clip, job) => setSelectedClipModal({ clip, job })}
             />
           ))
         ) : (
           <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/50 p-12 text-center space-y-3">
             <Clock className="mx-auto h-8 w-8 text-[#64748B]" />
-            <h4 className="text-sm font-semibold text-white">No job history found</h4>
+            <h4 className="text-sm font-semibold text-white">No jobs found</h4>
             <p className="text-xs text-[#94A3B8] max-w-sm mx-auto">
-              Completed and past jobs will appear here automatically.
+              {searchQuery
+                ? "No jobs matched your search criteria."
+                : "You haven't run any clipping jobs yet."}
             </p>
           </div>
         )}
       </div>
 
-      {/* Video Player Modal Dialog */}
+      {/* Video Modal Player Dialog */}
       {selectedClipModal && (
         <Dialog
           open={Boolean(selectedClipModal)}
           onOpenChange={() => setSelectedClipModal(null)}
         >
           <DialogHeader>
-            <DialogTitle className="text-sm font-bold text-white truncate">
+            <DialogTitle className="text-sm truncate">
               {selectedClipModal.clip.hook || `Clip ${selectedClipModal.clip.clip_id}`}
             </DialogTitle>
           </DialogHeader>
@@ -478,7 +466,7 @@ export default function JobHistoryPage() {
 
             <div className="w-full mt-4 flex items-center justify-between gap-3">
               <span className="text-xs text-[#94A3B8]">
-                Format: 1080×1920 (9:16) • H.264 / AAC
+                Format: 1080×1920 (9:16) • MP4
               </span>
               <a
                 href={jobsApi.getClipVideoUrl(
@@ -487,7 +475,7 @@ export default function JobHistoryPage() {
                 )}
                 download={`${selectedClipModal.clip.clip_id}.mp4`}
               >
-                <Button size="sm" className="gap-1.5">
+                <Button size="sm" className="gap-1.5 bg-red-600 hover:bg-red-500 text-white">
                   <Download className="h-3.5 w-3.5" />
                   Download MP4
                 </Button>
@@ -499,4 +487,3 @@ export default function JobHistoryPage() {
     </div>
   );
 }
-

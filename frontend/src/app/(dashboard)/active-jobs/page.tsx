@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Activity,
   RotateCw,
@@ -20,23 +21,36 @@ import {
   AlertTriangle,
   Loader2,
   ExternalLink,
+  Film,
+  FolderOpen,
+  Smartphone,
+  Check,
+  FileVideo,
 } from "lucide-react";
-import { useJobs } from "@/hooks/use-jobs";
-import { Job, JobStatus } from "@/lib/api/types";
+import { useJobs, useJobResults } from "@/hooks/use-jobs";
+import { Job, JobStatus, RenderedClip } from "@/lib/api/types";
 import { useJobEvents } from "@/hooks/use-job-events";
-import { cn } from "@/lib/utils";
+import { jobsApi } from "@/lib/api/jobs";
+import { toast } from "@/stores/use-toast";
+import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { cn, formatDuration, getJobDisplayTitle, getJobThumbnail } from "@/lib/utils";
 
-// Active Job Card with live SSE telemetry
+// Active Job Card with live SSE telemetry and post-render clip preview
 function ActiveJobCard({
   job: initialJob,
   isInitiallyExpanded = false,
+  onOpenClipModal,
 }: {
   job: Job;
   isInitiallyExpanded?: boolean;
+  onOpenClipModal: (clip: RenderedClip, job: Job) => void;
 }) {
+  const router = useRouter();
   const [isExpanded, setIsExpanded] = React.useState(isInitiallyExpanded);
+  const [isDownloadingAll, setIsDownloadingAll] = React.useState(false);
 
-  // Connect live SSE events for this active job
+  // Connect live SSE events for active running jobs
   const { lastEvent } = useJobEvents({
     jobId: initialJob.id,
     initialJob,
@@ -46,16 +60,28 @@ function ActiveJobCard({
   const activeStatus = lastEvent?.status || initialJob.status;
   const currentStage = lastEvent?.current_stage || initialJob.current_stage || "Initializing...";
   const rawProgress = lastEvent?.stage_progress ?? initialJob.stage_progress ?? 0;
-  const progressPercent = Math.round(rawProgress * 100);
+  const progressPercent = activeStatus === "COMPLETED" ? 100 : Math.round(rawProgress * 100);
 
   // Telemetry details
   const telemetry = (lastEvent?.data || {}) as Record<string, any>;
   const downloadStats = (telemetry.download || {}) as Record<string, any>;
   const transcribeStats = (telemetry.transcribe || {}) as Record<string, any>;
 
-  // Formatted source URL
+  // Fetch rendered clips if completed or currently in rendering stage
+  const shouldFetchResults = isExpanded && (activeStatus === "COMPLETED" || activeStatus === "RENDERING");
+  const { data: results, isLoading: isLoadingResults } = useJobResults(
+    initialJob.id,
+    shouldFetchResults
+  );
+
+  const clips = results?.rendered_clips || [];
+
+  const displayTitle = getJobDisplayTitle(initialJob);
+  const thumbnailSrc = getJobThumbnail(initialJob);
+  const durationStr = formatDuration(initialJob.media_metadata?.duration);
+
   const displayUrl = initialJob.source_url
-    ? initialJob.source_url.replace("https://www.", "").replace("https://", "")
+    ? initialJob.source_url.replace(/^https?:\/\/(www\.)?/, "")
     : "Local File Upload";
 
   const getStageState = (stageKey: "pending" | "download" | "transcribe" | "analyze" | "render") => {
@@ -84,28 +110,28 @@ function ActiveJobCard({
           label: "Downloading",
           color: "border-sky-500/30 bg-sky-500/10 text-sky-400",
           icon: Download,
-          eta: downloadStats.eta_str || "~ 2 min",
+          eta: downloadStats.eta_str || "In progress",
         };
       case "TRANSCRIBING":
         return {
-          label: "Processing",
+          label: "Transcribing",
           color: "border-red-500/40 bg-red-500/15 text-red-300",
           icon: Loader2,
-          eta: "~ 4 min",
+          eta: "Whisper Turbo",
         };
       case "ANALYZING":
         return {
           label: "Analyzing",
           color: "border-purple-500/30 bg-purple-500/10 text-purple-300",
           icon: Sparkles,
-          eta: "~ 1 min",
+          eta: "LLM scoring",
         };
       case "RENDERING":
         return {
           label: "Rendering",
           color: "border-amber-500/30 bg-amber-500/10 text-amber-300",
           icon: Scissors,
-          eta: "~ 3 min",
+          eta: "FFmpeg 9:16",
         };
       case "COMPLETED":
         return {
@@ -126,13 +152,35 @@ function ActiveJobCard({
           label: "Queued",
           color: "border-[#212738] bg-[#141824] text-[#94A3B8]",
           icon: Clock,
-          eta: "In queue",
+          eta: "Waiting in queue",
         };
     }
   };
 
   const statusBadge = getStatusBadge();
   const StatusIcon = statusBadge.icon;
+
+  const handleDownloadAll = async () => {
+    if (clips.length === 0) return;
+    setIsDownloadingAll(true);
+    toast.info("Downloading clips...", `Starting batch download of ${clips.length} MP4 files`);
+    try {
+      for (const clip of clips) {
+        const link = document.createElement("a");
+        link.href = jobsApi.getClipVideoUrl(initialJob.id, clip.clip_id);
+        link.download = `${clip.clip_id}.mp4`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      toast.success("Download Complete", `Saved ${clips.length} clips to downloads`);
+    } catch (err: any) {
+      toast.error("Download Failed", err.message);
+    } finally {
+      setIsDownloadingAll(false);
+    }
+  };
 
   return (
     <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] overflow-hidden transition-all duration-200 hover:border-[#283045] shadow-lg">
@@ -143,30 +191,46 @@ function ActiveJobCard({
           <div className="flex items-start gap-4 min-w-0 flex-1">
             {/* Thumbnail Box */}
             <div className="relative aspect-video w-32 sm:w-40 rounded-xl overflow-hidden bg-black shrink-0 border border-[#212738]">
-              <img
-                src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80"
-                alt="Job video"
-                className="h-full w-full object-cover brightness-85"
-              />
+              {thumbnailSrc ? (
+                <img
+                  src={thumbnailSrc}
+                  alt={displayTitle}
+                  className="h-full w-full object-cover brightness-90"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = "none";
+                  }}
+                />
+              ) : (
+                <div className="h-full w-full flex items-center justify-center bg-[#121520] text-[#64748B]">
+                  <FileVideo className="h-6 w-6" />
+                </div>
+              )}
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="h-7 w-7 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center text-white shadow">
                   <Play className="h-3 w-3 fill-current ml-0.5" />
                 </div>
               </div>
-              <div className="absolute bottom-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.2 text-[9px] font-mono text-white">
-                {initialJob.duration_seconds
-                  ? `${Math.floor(initialJob.duration_seconds / 60)}:${String(
-                      Math.floor(initialJob.duration_seconds % 60)
-                    ).padStart(2, "0")}`
-                  : "1:42:08"}
-              </div>
+              {durationStr && durationStr !== "0:00" && (
+                <div className="absolute bottom-1.5 right-1.5 rounded bg-black/85 px-1.5 py-0.5 text-[9px] font-mono text-white">
+                  {durationStr}
+                </div>
+              )}
             </div>
 
             {/* Title & Metadata Badges */}
             <div className="min-w-0 flex-1 space-y-2">
-              <h3 className="text-sm sm:text-base font-bold text-white truncate leading-snug">
-                {initialJob.custom_job_id || "The Future of AI (Full Podcast)"}
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-white truncate leading-snug" title={displayTitle}>
+                  {displayTitle}
+                </h3>
+                <Link
+                  href={`/projects/${initialJob.id}`}
+                  className="text-[#64748B] hover:text-red-400 transition-colors"
+                  title="Open dedicated project view"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                </Link>
+              </div>
 
               {/* Source Link */}
               <div className="flex items-center gap-1.5 text-xs text-[#64748B] hover:text-[#94A3B8] transition-colors truncate">
@@ -187,15 +251,15 @@ function ActiveJobCard({
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#212738] bg-[#121520] px-2.5 py-0.5 text-[11px] font-medium text-[#94A3B8]">
                   <Layers className="h-3 w-3 text-[#64748B]" />
-                  <span>Clips: {initialJob.target_clip_count || 5}</span>
+                  <span>Target: {initialJob.target_clip_count || 5} clips</span>
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#212738] bg-[#121520] px-2.5 py-0.5 text-[11px] font-medium text-[#94A3B8]">
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#212738] bg-[#121520] px-2.5 py-0.5 text-[11px] font-medium text-[#94A3B8] capitalize">
                   <Globe className="h-3 w-3 text-[#64748B]" />
                   <span>Video: {initialJob.video_language || "English"}</span>
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#212738] bg-[#121520] px-2.5 py-0.5 text-[11px] font-medium text-[#94A3B8]">
                   <MessageSquare className="h-3 w-3 text-[#64748B]" />
-                  <span>POV: {initialJob.copy_language === "hi" ? "Hindi" : initialJob.copy_language || "English"}</span>
+                  <span>POV: {initialJob.copy_language === "hi" ? "Hindi" : "English"}</span>
                 </span>
               </div>
             </div>
@@ -209,7 +273,7 @@ function ActiveJobCard({
                 statusBadge.color
               )}
             >
-              <StatusIcon className="h-3.5 w-3.5 animate-spin" />
+              <StatusIcon className={cn("h-3.5 w-3.5", ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(activeStatus) && "animate-spin")} />
               <span>{statusBadge.label}</span>
             </span>
 
@@ -234,7 +298,14 @@ function ActiveJobCard({
         <div className="flex items-center gap-4">
           <div className="h-2 flex-1 rounded-full bg-[#1A1F2E] overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-red-600 to-red-500 rounded-full transition-all duration-300 shadow-[0_0_12px_rgba(239,68,68,0.5)]"
+              className={cn(
+                "h-full rounded-full transition-all duration-300",
+                activeStatus === "COMPLETED"
+                  ? "bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                  : activeStatus === "FAILED"
+                  ? "bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.5)]"
+                  : "bg-gradient-to-r from-red-600 to-red-500 shadow-[0_0_12px_rgba(239,68,68,0.5)]"
+              )}
               style={{ width: `${Math.max(5, progressPercent)}%` }}
             />
           </div>
@@ -293,7 +364,7 @@ function ActiveJobCard({
                 )}
               >
                 {getStageState("download") === "in_progress"
-                  ? `In Progress · ${downloadStats.percent || "18%"}`
+                  ? `In Progress · ${downloadStats.percent || downloadStats.stream_percent || "..."}%`
                   : getStageState("download") === "completed"
                   ? "Completed"
                   : "Waiting"}
@@ -335,7 +406,7 @@ function ActiveJobCard({
                 )}
               >
                 {getStageState("transcribe") === "in_progress"
-                  ? "In Progress · 62%"
+                  ? "In Progress"
                   : getStageState("transcribe") === "completed"
                   ? "Completed"
                   : "Waiting"}
@@ -428,7 +499,11 @@ function ActiveJobCard({
               <div>
                 <h4 className="text-xs font-bold text-white">{currentStage}</h4>
                 <p className="text-[11px] text-[#64748B]">
-                  Word-level timestamps & speech recognition inference
+                  {activeStatus === "COMPLETED"
+                    ? "All pipeline stages finished. Clips generated and ready for preview."
+                    : activeStatus === "FAILED"
+                    ? initialJob.error_message || "An error occurred during pipeline execution."
+                    : "Word-level timestamps & speech recognition inference"}
                 </p>
               </div>
             </div>
@@ -437,26 +512,148 @@ function ActiveJobCard({
             <div className="flex items-center gap-6 text-xs text-[#94A3B8]">
               <div>
                 <span className="text-[10px] text-[#64748B] block">Duration</span>
-                <span className="font-semibold text-white">1:42:08</span>
+                <span className="font-semibold text-white">{durationStr || "—"}</span>
               </div>
-              <div>
-                <span className="text-[10px] text-[#64748B] block">Words (so far)</span>
-                <span className="font-semibold text-white">
-                  {transcribeStats.word_count?.toLocaleString() || "48,392"}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-[#64748B] block">Segments</span>
-                <span className="font-semibold text-white">
-                  {transcribeStats.segment_count?.toLocaleString() || "4,120"}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-[#64748B] block">Speed</span>
-                <span className="font-semibold text-emerald-400">2.8x</span>
-              </div>
+              {transcribeStats.word_count !== undefined && (
+                <div>
+                  <span className="text-[10px] text-[#64748B] block">Words</span>
+                  <span className="font-semibold text-white">
+                    {Number(transcribeStats.word_count).toLocaleString()}
+                  </span>
+                </div>
+              )}
+              {transcribeStats.segment_count !== undefined && (
+                <div>
+                  <span className="text-[10px] text-[#64748B] block">Segments</span>
+                  <span className="font-semibold text-white">
+                    {Number(transcribeStats.segment_count).toLocaleString()}
+                  </span>
+                </div>
+              )}
+              {downloadStats.speed_str && (
+                <div>
+                  <span className="text-[10px] text-[#64748B] block">Download Speed</span>
+                  <span className="font-semibold text-emerald-400">{downloadStats.speed_str}</span>
+                </div>
+              )}
             </div>
           </div>
+
+          {/* Generated Clips Section (Shown when job is completed or rendering clips) */}
+          {(activeStatus === "COMPLETED" || clips.length > 0) && (
+            <div className="pt-2 space-y-4 border-t border-[#1E2436]">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Film className="h-4 w-4 text-red-400" />
+                  <h4 className="text-sm font-bold text-white">
+                    Generated Clips ({clips.length > 0 ? clips.length : initialJob.clips_count || 0})
+                  </h4>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {clips.length > 0 && (
+                    <button
+                      onClick={handleDownloadAll}
+                      disabled={isDownloadingAll}
+                      className="flex items-center gap-1.5 rounded-xl border border-[#212738] bg-[#121520] px-3 py-1.5 text-xs font-semibold text-white hover:border-red-500/40 hover:bg-[#181D2C] transition-colors cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5 text-red-400" />
+                      <span>Download All</span>
+                    </button>
+                  )}
+                  <Link
+                    href={`/projects/${initialJob.id}`}
+                    className="flex items-center gap-1.5 rounded-xl border border-[#212738] bg-[#121520] px-3 py-1.5 text-xs font-semibold text-[#94A3B8] hover:text-white hover:border-red-500/40 transition-colors"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>Project View</span>
+                  </Link>
+                </div>
+              </div>
+
+              {isLoadingResults ? (
+                <div className="py-8 text-center space-y-2">
+                  <Loader2 className="mx-auto h-6 w-6 animate-spin text-red-500" />
+                  <p className="text-xs text-[#94A3B8]">Loading rendered clips...</p>
+                </div>
+              ) : clips.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                  {clips.map((clip, idx) => {
+                    const hook = clip.hook || `Clip ${idx + 1}`;
+                    const povText = clip.pov_hi || clip.pov_en || hook;
+                    const duration = Math.round(clip.duration || 30);
+
+                    return (
+                      <div
+                        key={clip.clip_id}
+                        onClick={() => onOpenClipModal(clip, initialJob)}
+                        className={cn(
+                          "group relative flex flex-col rounded-xl overflow-hidden border bg-[#0E111A] cursor-pointer transition-all duration-200 hover:scale-[1.02]",
+                          idx === 0
+                            ? "border-red-500 shadow-lg shadow-red-950/40"
+                            : "border-[#1F2638] hover:border-red-500/60"
+                        )}
+                      >
+                        {/* 9:16 Aspect ratio container */}
+                        <div className="relative aspect-[9/16] w-full overflow-hidden bg-black">
+                          <img
+                            src={jobsApi.getClipThumbnailUrl(initialJob.id, clip.clip_id)}
+                            alt={hook}
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            onError={(e) => {
+                              (e.target as HTMLElement).style.display = "none";
+                            }}
+                          />
+
+                          {/* Dark gradient overlay */}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+
+                          {/* Burned Red POV Headline Preview */}
+                          <div className="absolute top-3 inset-x-2 text-center pointer-events-none">
+                            <span className="font-extrabold text-[10px] text-red-500 tracking-wider uppercase leading-tight line-clamp-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                              {povText}
+                            </span>
+                          </div>
+
+                          {/* Play button */}
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <div className="h-8 w-8 rounded-full bg-red-600/90 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
+                              <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                            </div>
+                          </div>
+
+                          {/* Duration badge */}
+                          <div className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-white">
+                            0:{String(duration).padStart(2, "0")}
+                          </div>
+                        </div>
+
+                        {/* Card Footer Info */}
+                        <div className="p-2.5 space-y-1">
+                          <p className="text-[11px] font-bold text-white truncate" title={hook}>
+                            {String(idx + 1).padStart(2, "0")}. {hook}
+                          </p>
+                          <div className="flex items-center justify-between text-[10px] text-[#64748B]">
+                            <span className="flex items-center gap-1 text-[#94A3B8]">
+                              <Sparkles className="h-2.5 w-2.5 text-red-400" />
+                              <span>Virality: {clip.virality_score || 9}/10</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <Smartphone className="h-2.5 w-2.5" /> 9:16
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs text-[#94A3B8]">
+                  No clips have finished rendering yet.
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -465,9 +662,23 @@ function ActiveJobCard({
 
 export default function ActiveJobsPage() {
   const { data: jobList, refetch, isRefetching } = useJobs({ limit: 50 });
-  const [activeTab, setActiveTab] = React.useState<"all" | "processing" | "queued" | "completed" | "failed">("all");
+  const [selectedClipModal, setSelectedClipModal] = React.useState<{ clip: RenderedClip; job: Job } | null>(null);
 
   const jobs = (jobList?.items || jobList?.jobs || []) as Job[];
+
+  // Counts by category
+  const countByTab = {
+    all: jobs.length,
+    processing: jobs.filter((j) => ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(j.status)).length,
+    queued: jobs.filter((j) => j.status === "PENDING").length,
+    completed: jobs.filter((j) => j.status === "COMPLETED").length,
+    failed: jobs.filter((j) => j.status === "FAILED").length,
+  };
+
+  // Default to processing jobs if there are any; otherwise all
+  const [activeTab, setActiveTab] = React.useState<"all" | "processing" | "queued" | "completed" | "failed">(
+    countByTab.processing > 0 ? "processing" : "all"
+  );
 
   // Filter jobs by tab
   const activeJobs = React.useMemo(() => {
@@ -480,14 +691,6 @@ export default function ActiveJobsPage() {
       return true;
     });
   }, [jobs, activeTab]);
-
-  const countByTab = {
-    all: jobs.length,
-    processing: jobs.filter((j) => ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(j.status)).length,
-    queued: jobs.filter((j) => j.status === "PENDING").length,
-    completed: jobs.filter((j) => j.status === "COMPLETED").length,
-    failed: jobs.filter((j) => j.status === "FAILED").length,
-  };
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-16">
@@ -516,18 +719,6 @@ export default function ActiveJobsPage() {
       {/* Status Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 select-none">
         <button
-          onClick={() => setActiveTab("all")}
-          className={cn(
-            "rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer",
-            activeTab === "all"
-              ? "border-red-500/60 bg-red-500/10 text-white shadow-sm"
-              : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
-          )}
-        >
-          All ({countByTab.all || 2})
-        </button>
-
-        <button
           onClick={() => setActiveTab("processing")}
           className={cn(
             "rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5",
@@ -537,7 +728,7 @@ export default function ActiveJobsPage() {
           )}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          Processing ({countByTab.processing || 2})
+          Processing ({countByTab.processing})
         </button>
 
         <button
@@ -549,7 +740,7 @@ export default function ActiveJobsPage() {
               : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
           )}
         >
-          <Layers className="h-3.5 w-3.5" />
+          <Clock className="h-3.5 w-3.5" />
           Queued ({countByTab.queued})
         </button>
 
@@ -565,6 +756,18 @@ export default function ActiveJobsPage() {
           <CheckCircle2 className="h-3.5 w-3.5" />
           Completed ({countByTab.completed})
         </button>
+
+        <button
+          onClick={() => setActiveTab("all")}
+          className={cn(
+            "rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer",
+            activeTab === "all"
+              ? "border-red-500/60 bg-red-500/10 text-white shadow-sm"
+              : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
+          )}
+        >
+          All ({countByTab.all})
+        </button>
       </div>
 
       {/* Jobs List */}
@@ -575,14 +778,23 @@ export default function ActiveJobsPage() {
               key={job.id}
               job={job}
               isInitiallyExpanded={idx === 0}
+              onOpenClipModal={(clip, j) => setSelectedClipModal({ clip, job: j })}
             />
           ))
         ) : (
           <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/50 p-12 text-center space-y-3">
             <Activity className="mx-auto h-8 w-8 text-[#64748B]" />
-            <h4 className="text-sm font-semibold text-white">No active jobs</h4>
+            <h4 className="text-sm font-semibold text-white">
+              {activeTab === "processing"
+                ? "No jobs currently processing"
+                : activeTab === "queued"
+                ? "No jobs queued"
+                : "No active jobs"}
+            </h4>
             <p className="text-xs text-[#94A3B8] max-w-sm mx-auto">
-              You don&apos;t have any jobs running right now. Ingest a video to start extracting viral clips.
+              {activeTab === "processing" && countByTab.completed > 0
+                ? "All your recent videos have finished processing. You can view them in the Completed tab, Job History, or Library."
+                : "You don't have any jobs running right now. Ingest a video to start extracting viral clips."}
             </p>
             <Link
               href="/create-job"
@@ -593,6 +805,55 @@ export default function ActiveJobsPage() {
           </div>
         )}
       </div>
+
+      {/* Video Modal Player Dialog */}
+      {selectedClipModal && (
+        <Dialog
+          open={Boolean(selectedClipModal)}
+          onOpenChange={() => setSelectedClipModal(null)}
+        >
+          <DialogHeader>
+            <DialogTitle className="text-sm truncate">
+              {selectedClipModal.clip.hook || `Clip ${selectedClipModal.clip.clip_id}`}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="flex flex-col items-center">
+            <div className="relative aspect-[9/16] w-full max-w-[320px] rounded-xl overflow-hidden bg-black shadow-2xl border border-red-500/40">
+              <video
+                key={selectedClipModal.clip.clip_id}
+                src={jobsApi.getClipVideoUrl(
+                  selectedClipModal.job.id,
+                  selectedClipModal.clip.clip_id
+                )}
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-contain"
+              />
+            </div>
+
+            <div className="w-full mt-4 flex items-center justify-between gap-3">
+              <span className="text-xs text-[#94A3B8]">
+                Format: 1080×1920 (9:16) • MP4
+              </span>
+              <a
+                href={jobsApi.getClipVideoUrl(
+                  selectedClipModal.job.id,
+                  selectedClipModal.clip.clip_id
+                )}
+                download={`${selectedClipModal.clip.clip_id}.mp4`}
+              >
+                <Button size="sm" className="gap-1.5 bg-red-600 hover:bg-red-500 text-white">
+                  <Download className="h-3.5 w-3.5" />
+                  Download MP4
+                </Button>
+              </a>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

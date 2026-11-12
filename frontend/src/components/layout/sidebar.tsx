@@ -36,15 +36,14 @@ export function Sidebar({
   // Compute live active jobs count for the badge
   const activeJobsCount = React.useMemo(() => {
     const items = jobList?.items || jobList?.jobs || [];
-    if (items.length === 0) return 2; // Default mock fallback from design if empty
-    const count = items.filter(
+    return items.filter(
       (j) => !["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)
     ).length;
-    return count > 0 ? count : 0;
   }, [jobList]);
 
   // Total jobs count for the Plan usage bar
-  const totalJobsCount = jobList?.total ?? 3;
+  const items = jobList?.items || jobList?.jobs || [];
+  const totalJobsCount = jobList?.total ?? items.length;
 
   const handleSignOut = async () => {
     await signOut();
@@ -54,7 +53,7 @@ export function Sidebar({
   const navLinks = [
     {
       title: "Home",
-      href: "/",
+      href: "/dashboard",
       icon: Home,
       exact: true,
     },
@@ -97,7 +96,7 @@ export function Sidebar({
       >
         {/* Brand Header with Red Play Icon + Beta Badge */}
         <div className="flex h-18 items-center px-6 border-b border-[#161A26]">
-          <Logo size="default" href="/" />
+          <Logo size="default" href="/dashboard" />
         </div>
 
         {/* Primary Action Button: "+ Create Job" */}

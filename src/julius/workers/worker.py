@@ -416,6 +416,18 @@ class JobWorker:
         job.local_source_path = str(ingest_result.source_path)
         meta = ingest_result.probe.model_dump(mode="json")
         meta["sha256"] = ingest_result.sha256
+        vmeta_path = Path(ingest_result.source_path).parent / "video_meta.json"
+        if vmeta_path.exists():
+            try:
+                vmeta = json.loads(vmeta_path.read_text(encoding="utf-8"))
+                if vmeta.get("title"):
+                    meta["title"] = vmeta["title"]
+                if vmeta.get("thumbnail"):
+                    meta["thumbnail"] = vmeta["thumbnail"]
+                if vmeta.get("uploader"):
+                    meta["uploader"] = vmeta["uploader"]
+            except Exception:
+                pass
         job.media_metadata = meta
 
         job.transition_to(
@@ -750,6 +762,18 @@ class JobWorker:
         job.local_source_path = str(ingest_result.source_path)
         meta = ingest_result.probe.model_dump(mode="json")
         meta["sha256"] = ingest_result.sha256
+        vmeta_path = Path(ingest_result.source_path).parent / "video_meta.json"
+        if vmeta_path.exists():
+            try:
+                vmeta = json.loads(vmeta_path.read_text(encoding="utf-8"))
+                if vmeta.get("title"):
+                    meta["title"] = vmeta["title"]
+                if vmeta.get("thumbnail"):
+                    meta["thumbnail"] = vmeta["thumbnail"]
+                if vmeta.get("uploader"):
+                    meta["uploader"] = vmeta["uploader"]
+            except Exception:
+                pass
         job.media_metadata = meta
         await self.repository.update(job)
 

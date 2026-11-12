@@ -29,6 +29,7 @@ from julius.api.schemas.jobs import (
     JobResponse,
     JobResultsResponse,
     JobSubmitUrlRequest,
+    LibraryClipResponse,
 )
 from julius.api.services.event_service import EventService
 from julius.api.services.upload_service import VideoUploadService
@@ -279,6 +280,69 @@ async def list_jobs(
 
 
 @router.get(
+    "/clips",
+    response_model=list[LibraryClipResponse],
+    summary="List all rendered clips across completed jobs for library",
+)
+async def list_library_clips(
+    repo: Annotated[IJobRepository, Depends(get_repository)],
+    _auth: Annotated[bool, Depends(verify_api_key)],
+    current_user: Annotated[UserEntity | None, Depends(get_current_user_optional)] = None,
+) -> list[LibraryClipResponse]:
+    """Retrieves all rendered clips from completed jobs, enriched with parent job and proposal metadata."""
+    user_id = current_user.id if current_user else None
+    jobs = await repo.list_jobs(status=JobStatus.COMPLETED, user_id=user_id, limit=200, offset=0)
+
+    clips_list: list[LibraryClipResponse] = []
+    for job in jobs:
+        if not job.rendered_clips:
+            continue
+
+        cand_map: dict[str, dict[str, Any]] = {}
+        for cand in job.clip_candidates:
+            cid = cand.get("clip_id") or cand.get("id")
+            if cid:
+                cand_map[str(cid)] = cand
+
+        meta = job.media_metadata or {}
+        job_title = meta.get("title") or job.source_url or job.id
+        created_str = (
+            job.created_at.isoformat()
+            if hasattr(job.created_at, "isoformat")
+            else str(job.created_at)
+        )
+
+        for rc in job.rendered_clips:
+            clip_id = rc.get("clip_id")
+            if not clip_id:
+                continue
+            cand_info = cand_map.get(str(clip_id), {})
+
+            clips_list.append(
+                LibraryClipResponse(
+                    clip_id=str(clip_id),
+                    job_id=job.id,
+                    job_title=job_title,
+                    job_created_at=created_str,
+                    job_url=job.source_url,
+                    video_language=job.video_language,
+                    copy_language=job.copy_language,
+                    duration=float(rc.get("duration", cand_info.get("duration", 30.0))),
+                    aspect_ratio=str(rc.get("aspect_ratio", "9:16")),
+                    thumbnail_url=f"/api/jobs/{job.id}/clips/{clip_id}/thumbnail",
+                    video_url=f"/api/jobs/{job.id}/clips/{clip_id}/video",
+                    hook=cand_info.get("hook") or cand_info.get("title") or rc.get("hook"),
+                    pov_en=cand_info.get("pov_en") or rc.get("pov_en"),
+                    pov_hi=cand_info.get("pov_hi") or rc.get("pov_hi"),
+                    virality_score=cand_info.get("virality_score") or rc.get("virality_score"),
+                    summary=cand_info.get("summary") or rc.get("summary"),
+                )
+            )
+
+    return clips_list
+
+
+@router.get(
     "/{job_id}",
     response_model=JobResponse,
     summary="Get job status and progress telemetry",
@@ -410,11 +474,25 @@ async def get_job_results(
         )
     _check_job_access(job, current_user)
 
+    cand_map = {str(c.get("clip_id") or c.get("id")): c for c in job.clip_candidates}
+    enriched_rendered: list[dict[str, Any]] = []
+    for rc in job.rendered_clips:
+        item = dict(rc)
+        cid = str(rc.get("clip_id"))
+        if cid in cand_map:
+            c = cand_map[cid]
+            item.setdefault("hook", c.get("hook") or c.get("title"))
+            item.setdefault("pov_en", c.get("pov_en"))
+            item.setdefault("pov_hi", c.get("pov_hi"))
+            item.setdefault("virality_score", c.get("virality_score"))
+            item.setdefault("summary", c.get("summary"))
+        enriched_rendered.append(item)
+
     return JobResultsResponse(
         job_id=job.id,
         status=job.status.value,
         candidates=job.clip_candidates,
-        rendered_clips=job.rendered_clips,
+        rendered_clips=enriched_rendered,
         clips=job.clips,
     )
 
