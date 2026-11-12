@@ -369,7 +369,7 @@ export default function LibraryPage() {
           {activeDetail ? (
             <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 space-y-4 shadow-xl">
               {/* Top Video Player */}
-              <div className="relative aspect-[9/16] w-full max-h-[380px] rounded-xl overflow-hidden bg-black shadow-lg border border-red-500/40">
+              <div className="relative aspect-[9/16] w-full max-h-[380px] rounded-xl overflow-hidden bg-black shadow-lg border border-red-500/40 flex items-center justify-center">
                 <video
                   key={activeDetail.clip_id}
                   src={jobsApi.getClipVideoUrl(activeDetail.job_id, activeDetail.clip_id)}

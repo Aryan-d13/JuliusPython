@@ -585,13 +585,13 @@ function ProjectDetailContent() {
           }}
         >
           <DialogHeader>
-            <DialogTitle className="text-sm truncate">
+            <DialogTitle className="text-sm truncate pr-8">
               {selectedClip.hook || `Clip ${selectedClip.clip_id}`}
             </DialogTitle>
           </DialogHeader>
 
-          <div className="flex flex-col items-center">
-            <div className="relative aspect-[9/16] w-full max-w-[320px] rounded-xl overflow-hidden bg-black shadow-2xl border border-[#263147]">
+          <div className="flex flex-col items-center w-full">
+            <div className="relative aspect-[9/16] h-[60vh] max-h-[500px] w-auto max-w-full rounded-xl overflow-hidden bg-black shadow-2xl border border-[#263147] flex items-center justify-center">
               <video
                 key={selectedClip.clip_id}
                 src={jobsApi.getClipVideoUrl(job.id, selectedClip.clip_id)}
@@ -610,15 +610,15 @@ function ProjectDetailContent() {
               </div>
             )}
 
-            <div className="w-full mt-4 flex items-center justify-between gap-3">
-              <span className="text-xs text-[#94A3B8]">
+            <div className="w-full mt-3 flex items-center justify-between gap-3 text-xs">
+              <span className="text-[#94A3B8] text-[11px] sm:text-xs truncate">
                 Format: 1080×1920 (9:16) • H.264 / AAC
               </span>
               <a
                 href={jobsApi.getClipVideoUrl(job.id, selectedClip.clip_id)}
                 download={`${selectedClip.clip_id}.mp4`}
               >
-                <Button size="sm" className="gap-1.5">
+                <Button size="sm" className="gap-1.5 shrink-0">
                   <Download className="h-3.5 w-3.5" />
                   Download MP4
                 </Button>

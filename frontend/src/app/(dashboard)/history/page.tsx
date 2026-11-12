@@ -437,13 +437,13 @@ export default function JobHistoryPage() {
           onOpenChange={() => setSelectedClipModal(null)}
         >
           <DialogHeader>
-            <DialogTitle className="text-sm truncate">
+            <DialogTitle className="text-sm truncate pr-8">
               {selectedClipModal.clip.hook || `Clip ${selectedClipModal.clip.clip_id}`}
             </DialogTitle>
           </DialogHeader>
 
-          <div className="flex flex-col items-center">
-            <div className="relative aspect-[9/16] w-full max-w-[320px] rounded-xl overflow-hidden bg-black shadow-2xl border border-red-500/40">
+          <div className="flex flex-col items-center w-full">
+            <div className="relative aspect-[9/16] h-[60vh] max-h-[500px] w-auto max-w-full rounded-xl overflow-hidden bg-black shadow-2xl border border-red-500/40 flex items-center justify-center">
               <video
                 key={selectedClipModal.clip.clip_id}
                 src={jobsApi.getClipVideoUrl(
@@ -458,8 +458,8 @@ export default function JobHistoryPage() {
               />
             </div>
 
-            <div className="w-full mt-4 flex items-center justify-between gap-3">
-              <span className="text-xs text-[#94A3B8]">
+            <div className="w-full mt-3 flex items-center justify-between gap-3 text-xs">
+              <span className="text-[#94A3B8] text-[11px] sm:text-xs truncate">
                 Format: 1080×1920 (9:16) • MP4
               </span>
               <a
@@ -469,7 +469,7 @@ export default function JobHistoryPage() {
                 )}
                 download={`${selectedClipModal.clip.clip_id}.mp4`}
               >
-                <Button size="sm" className="gap-1.5 bg-red-600 hover:bg-red-500 text-white">
+                <Button size="sm" className="gap-1.5 bg-red-600 hover:bg-red-500 text-white shrink-0">
                   <Download className="h-3.5 w-3.5" />
                   Download MP4
                 </Button>
