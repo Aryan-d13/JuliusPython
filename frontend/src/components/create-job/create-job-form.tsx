@@ -14,8 +14,6 @@ import {
   Plus,
   Check,
   X,
-  Download,
-  FileText,
   Scissors,
   Loader2,
   Film,
@@ -640,33 +638,6 @@ export function CreateJobForm() {
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          {/* What Happens Next? Process Timeline */}
-          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 space-y-3">
-            <h4 className="text-xs font-semibold text-[#94A3B8]">What happens next?</h4>
-            <div className="grid grid-cols-4 gap-2 pt-1">
-              <div className="flex flex-col items-center text-center p-2 rounded-xl bg-[#0A0C14] border border-[#1E2436]/60">
-                <Download className="h-4 w-4 text-red-400 mb-1" />
-                <span className="text-[11px] font-bold text-white">Download</span>
-                <span className="text-[9px] text-[#64748B]">Video & Audio (yt-dlp)</span>
-              </div>
-              <div className="flex flex-col items-center text-center p-2 rounded-xl bg-[#0A0C14] border border-[#1E2436]/60">
-                <FileText className="h-4 w-4 text-red-400 mb-1" />
-                <span className="text-[11px] font-bold text-white">Transcribe</span>
-                <span className="text-[9px] text-[#64748B]">Word-level timestamps</span>
-              </div>
-              <div className="flex flex-col items-center text-center p-2 rounded-xl bg-[#0A0C14] border border-[#1E2436]/60">
-                <Sparkles className="h-4 w-4 text-red-400 mb-1" />
-                <span className="text-[11px] font-bold text-white">Analyze</span>
-                <span className="text-[9px] text-[#64748B]">Find best moments (LLM)</span>
-              </div>
-              <div className="flex flex-col items-center text-center p-2 rounded-xl bg-[#0A0C14] border border-[#1E2436]/60">
-                <Scissors className="h-4 w-4 text-red-400 mb-1" />
-                <span className="text-[11px] font-bold text-white">Render</span>
-                <span className="text-[9px] text-[#64748B]">Generate clips (FFmpeg)</span>
               </div>
             </div>
           </div>

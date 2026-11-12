@@ -81,14 +81,12 @@ function ActiveJobCard({
   const useEvent = Boolean(lastEvent) && eventRank >= initialRank;
 
   const activeStatus = (useEvent ? (lastEvent?.status || initialJob.status) : initialJob.status) as JobStatus;
-  const currentStage = (useEvent ? (lastEvent?.current_stage || initialJob.current_stage) : initialJob.current_stage) || "Initializing...";
   const rawProgress = useEvent ? (lastEvent?.stage_progress ?? initialJob.stage_progress ?? 0) : (initialJob.stage_progress ?? 0);
   const progressPercent = activeStatus === "COMPLETED" ? 100 : Math.round(rawProgress * 100);
 
   // Telemetry details
   const telemetry = (lastEvent?.data || {}) as Record<string, any>;
   const downloadStats = (telemetry.download || {}) as Record<string, any>;
-  const transcribeStats = (telemetry.transcribe || {}) as Record<string, any>;
 
   // Fetch rendered clips if completed or currently in rendering stage
   const shouldFetchResults = isExpanded && (activeStatus === "COMPLETED" || activeStatus === "RENDERING");
@@ -130,52 +128,45 @@ function ActiveJobCard({
     switch (activeStatus) {
       case "DOWNLOADING":
         return {
-          label: "Downloading",
+          label: "Getting Video",
           color: "border-sky-500/30 bg-sky-500/10 text-sky-400",
           icon: Download,
-          eta: downloadStats.eta_str || "In progress",
         };
       case "TRANSCRIBING":
         return {
-          label: "Transcribing",
+          label: "Reading video",
           color: "border-red-500/40 bg-red-500/15 text-red-300",
-          icon: Loader2,
-          eta: "Whisper Turbo",
+          icon: FileText,
         };
       case "ANALYZING":
         return {
-          label: "Analyzing",
+          label: "analysing best moments",
           color: "border-purple-500/30 bg-purple-500/10 text-purple-300",
           icon: Sparkles,
-          eta: "LLM scoring",
         };
       case "RENDERING":
         return {
-          label: "Rendering",
+          label: "Rendering clips",
           color: "border-amber-500/30 bg-amber-500/10 text-amber-300",
           icon: Scissors,
-          eta: "FFmpeg 9:16",
         };
       case "COMPLETED":
         return {
           label: "Completed",
           color: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
           icon: CheckCircle2,
-          eta: "Ready",
         };
       case "FAILED":
         return {
           label: "Failed",
           color: "border-red-500/30 bg-red-500/10 text-red-400",
           icon: AlertTriangle,
-          eta: "Stopped",
         };
       default:
         return {
-          label: "Queued",
+          label: "Pending",
           color: "border-[#212738] bg-[#141824] text-[#94A3B8]",
           icon: Clock,
-          eta: "Waiting in queue",
         };
     }
   };
@@ -309,16 +300,18 @@ function ActiveJobCard({
           <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
             <span
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-sm",
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-sm transition-all",
                 statusBadge.color
               )}
             >
-              <StatusIcon className={cn("h-3.5 w-3.5", ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(activeStatus) && "animate-spin")} />
+              {["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(activeStatus) && (
+                <span className="relative flex h-2 w-2 mr-0.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-current opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-current" />
+                </span>
+              )}
+              <StatusIcon className="h-3.5 w-3.5" />
               <span>{statusBadge.label}</span>
-            </span>
-
-            <span className="text-xs text-[#94A3B8] hidden sm:inline">
-              ETA: {statusBadge.eta}
             </span>
 
             {/* Cancel / Dismiss Button */}
@@ -340,7 +333,9 @@ function ActiveJobCard({
             )}
 
             <button
+              type="button"
               onClick={() => setIsExpanded(!isExpanded)}
+              aria-label={isExpanded ? "Collapse job details" : "Expand job details"}
               className="rounded-lg border border-[#212738] bg-[#121520] p-1.5 text-[#94A3B8] hover:text-white transition-colors cursor-pointer"
             >
               {isExpanded ? (
@@ -379,28 +374,75 @@ function ActiveJobCard({
           {/* Horizontal 5-Stage Stepper Flow */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {/* 1. Pending */}
-            <div className="flex flex-col items-center text-center p-3 rounded-xl border border-[#1A1F2E] bg-[#0E111A]">
-              <div className="h-8 w-8 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-2">
-                <CheckCircle2 className="h-4 w-4" />
-              </div>
-              <span className="text-xs font-bold text-white">Pending</span>
-              <span className="text-[10px] text-emerald-400 mt-0.5">Completed</span>
-            </div>
-
-            {/* 2. Downloading */}
             <div
               className={cn(
-                "flex flex-col items-center text-center p-3 rounded-xl border transition-colors",
+                "flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
+                getStageState("pending") === "in_progress"
+                  ? "border-red-500/60 bg-red-500/10 shadow-sm shadow-red-950/20"
+                  : getStageState("pending") === "completed"
+                  ? "border-emerald-500/30 bg-emerald-500/5"
+                  : "border-[#1A1F2E] bg-[#0E111A]"
+              )}
+            >
+              <div className="flex items-center justify-between w-full text-[9px] font-mono text-[#64748B]">
+                <span>01</span>
+                {getStageState("pending") === "completed" && (
+                  <span className="text-emerald-400 font-bold">✓</span>
+                )}
+              </div>
+              <div
+                className={cn(
+                  "h-8 w-8 rounded-full flex items-center justify-center my-1.5",
+                  getStageState("pending") === "in_progress"
+                    ? "bg-red-500/20 text-red-400 border border-red-500/50"
+                    : getStageState("pending") === "completed"
+                    ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                    : "bg-[#161A26] text-[#64748B]"
+                )}
+              >
+                {getStageState("pending") === "completed" ? (
+                  <CheckCircle2 className="h-4 w-4" />
+                ) : (
+                  <Clock className="h-4 w-4" />
+                )}
+              </div>
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-white block">Pending</span>
+                <span
+                  className={cn(
+                    "text-[10px] block font-medium",
+                    getStageState("pending") === "in_progress"
+                      ? "text-red-400 font-semibold"
+                      : getStageState("pending") === "completed"
+                      ? "text-emerald-400"
+                      : "text-[#64748B]"
+                  )}
+                >
+                  {getStageState("pending") === "completed" ? "Completed" : "Queued"}
+                </span>
+              </div>
+            </div>
+
+            {/* 2. Getting Video */}
+            <div
+              className={cn(
+                "flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
                 getStageState("download") === "in_progress"
-                  ? "border-red-500/60 bg-red-500/10"
+                  ? "border-red-500/60 bg-red-500/10 shadow-sm shadow-red-950/20"
                   : getStageState("download") === "completed"
                   ? "border-emerald-500/30 bg-emerald-500/5"
                   : "border-[#1A1F2E] bg-[#0E111A]"
               )}
             >
+              <div className="flex items-center justify-between w-full text-[9px] font-mono text-[#64748B]">
+                <span>02</span>
+                {getStageState("download") === "completed" && (
+                  <span className="text-emerald-400 font-bold">✓</span>
+                )}
+              </div>
               <div
                 className={cn(
-                  "h-8 w-8 rounded-full flex items-center justify-center mb-2",
+                  "h-8 w-8 rounded-full flex items-center justify-center my-1.5",
                   getStageState("download") === "in_progress"
                     ? "bg-red-500/20 text-red-400 border border-red-500/50 shadow-sm"
                     : getStageState("download") === "completed"
@@ -410,39 +452,52 @@ function ActiveJobCard({
               >
                 <Download className="h-4 w-4" />
               </div>
-              <span className="text-xs font-bold text-white">Downloading</span>
-              <span
-                className={cn(
-                  "text-[10px] mt-0.5",
-                  getStageState("download") === "in_progress"
-                    ? "text-red-400 font-semibold"
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-white block">Getting Video</span>
+                <span
+                  className={cn(
+                    "text-[10px] block font-medium",
+                    getStageState("download") === "in_progress"
+                      ? "text-red-400 font-semibold"
+                      : getStageState("download") === "completed"
+                      ? "text-emerald-400"
+                      : "text-[#64748B]"
+                  )}
+                >
+                  {getStageState("download") === "in_progress"
+                    ? `In Progress${downloadStats.percent || downloadStats.stream_percent ? ` · ${downloadStats.percent || downloadStats.stream_percent}%` : ""}`
                     : getStageState("download") === "completed"
-                    ? "text-emerald-400"
-                    : "text-[#64748B]"
+                    ? "Completed"
+                    : "Waiting"}
+                </span>
+                {getStageState("download") === "in_progress" && downloadStats.speed_str && (
+                  <span className="text-[9px] text-[#94A3B8] block">
+                    {downloadStats.speed_str}
+                  </span>
                 )}
-              >
-                {getStageState("download") === "in_progress"
-                  ? `In Progress · ${downloadStats.percent || downloadStats.stream_percent || "..."}%`
-                  : getStageState("download") === "completed"
-                  ? "Completed"
-                  : "Waiting"}
-              </span>
+              </div>
             </div>
 
-            {/* 3. Transcribing */}
+            {/* 3. Reading video */}
             <div
               className={cn(
-                "flex flex-col items-center text-center p-3 rounded-xl border transition-colors",
+                "flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
                 getStageState("transcribe") === "in_progress"
-                  ? "border-red-500/60 bg-red-500/10 shadow-sm"
+                  ? "border-red-500/60 bg-red-500/10 shadow-sm shadow-red-950/20"
                   : getStageState("transcribe") === "completed"
                   ? "border-emerald-500/30 bg-emerald-500/5"
                   : "border-[#1A1F2E] bg-[#0E111A]"
               )}
             >
+              <div className="flex items-center justify-between w-full text-[9px] font-mono text-[#64748B]">
+                <span>03</span>
+                {getStageState("transcribe") === "completed" && (
+                  <span className="text-emerald-400 font-bold">✓</span>
+                )}
+              </div>
               <div
                 className={cn(
-                  "h-8 w-8 rounded-full flex items-center justify-center mb-2",
+                  "h-8 w-8 rounded-full flex items-center justify-center my-1.5",
                   getStageState("transcribe") === "in_progress"
                     ? "bg-red-500/20 text-red-400 border border-red-500/50 shadow-sm"
                     : getStageState("transcribe") === "completed"
@@ -452,39 +507,47 @@ function ActiveJobCard({
               >
                 <FileText className="h-4 w-4" />
               </div>
-              <span className="text-xs font-bold text-white">Transcribing</span>
-              <span
-                className={cn(
-                  "text-[10px] mt-0.5",
-                  getStageState("transcribe") === "in_progress"
-                    ? "text-red-400 font-semibold"
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-white block">Reading video</span>
+                <span
+                  className={cn(
+                    "text-[10px] block font-medium",
+                    getStageState("transcribe") === "in_progress"
+                      ? "text-red-400 font-semibold"
+                      : getStageState("transcribe") === "completed"
+                      ? "text-emerald-400"
+                      : "text-[#64748B]"
+                  )}
+                >
+                  {getStageState("transcribe") === "in_progress"
+                    ? "In Progress"
                     : getStageState("transcribe") === "completed"
                     ? "Completed"
-                    : "Waiting"
-                )}
-              >
-                {getStageState("transcribe") === "in_progress"
-                  ? "In Progress"
-                  : getStageState("transcribe") === "completed"
-                  ? "Completed"
-                  : "Waiting"}
-              </span>
+                    : "Waiting"}
+                </span>
+              </div>
             </div>
 
-            {/* 4. Analyzing */}
+            {/* 4. analysing best moments */}
             <div
               className={cn(
-                "flex flex-col items-center text-center p-3 rounded-xl border transition-colors",
+                "flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
                 getStageState("analyze") === "in_progress"
-                  ? "border-red-500/60 bg-red-500/10"
+                  ? "border-red-500/60 bg-red-500/10 shadow-sm shadow-red-950/20"
                   : getStageState("analyze") === "completed"
                   ? "border-emerald-500/30 bg-emerald-500/5"
                   : "border-[#1A1F2E] bg-[#0E111A]"
               )}
             >
+              <div className="flex items-center justify-between w-full text-[9px] font-mono text-[#64748B]">
+                <span>04</span>
+                {getStageState("analyze") === "completed" && (
+                  <span className="text-emerald-400 font-bold">✓</span>
+                )}
+              </div>
               <div
                 className={cn(
-                  "h-8 w-8 rounded-full flex items-center justify-center mb-2",
+                  "h-8 w-8 rounded-full flex items-center justify-center my-1.5",
                   getStageState("analyze") === "in_progress"
                     ? "bg-red-500/20 text-red-400 border border-red-500/50"
                     : getStageState("analyze") === "completed"
@@ -494,35 +557,47 @@ function ActiveJobCard({
               >
                 <Sparkles className="h-4 w-4" />
               </div>
-              <span className="text-xs font-bold text-white">Analyzing</span>
-              <span
-                className={cn(
-                  "text-[10px] mt-0.5",
-                  getStageState("analyze") === "in_progress"
-                    ? "text-red-400 font-semibold"
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-white block">analysing best moments</span>
+                <span
+                  className={cn(
+                    "text-[10px] block font-medium",
+                    getStageState("analyze") === "in_progress"
+                      ? "text-red-400 font-semibold"
+                      : getStageState("analyze") === "completed"
+                      ? "text-emerald-400"
+                      : "text-[#64748B]"
+                  )}
+                >
+                  {getStageState("analyze") === "in_progress"
+                    ? "In Progress"
                     : getStageState("analyze") === "completed"
                     ? "Completed"
-                    : "Waiting"
-                )}
-              >
-                {getStageState("analyze") === "in_progress" ? "In Progress" : getStageState("analyze") === "completed" ? "Completed" : "Waiting"}
-              </span>
+                    : "Waiting"}
+                </span>
+              </div>
             </div>
 
-            {/* 5. Rendering */}
+            {/* 5. Rendering clips */}
             <div
               className={cn(
-                "flex flex-col items-center text-center p-3 rounded-xl border transition-colors",
+                "col-span-2 sm:col-span-1 flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
                 getStageState("render") === "in_progress"
-                  ? "border-red-500/60 bg-red-500/10"
+                  ? "border-red-500/60 bg-red-500/10 shadow-sm shadow-red-950/20"
                   : getStageState("render") === "completed"
                   ? "border-emerald-500/30 bg-emerald-500/5"
                   : "border-[#1A1F2E] bg-[#0E111A]"
               )}
             >
+              <div className="flex items-center justify-between w-full text-[9px] font-mono text-[#64748B]">
+                <span>05</span>
+                {getStageState("render") === "completed" && (
+                  <span className="text-emerald-400 font-bold">✓</span>
+                )}
+              </div>
               <div
                 className={cn(
-                  "h-8 w-8 rounded-full flex items-center justify-center mb-2",
+                  "h-8 w-8 rounded-full flex items-center justify-center my-1.5",
                   getStageState("render") === "in_progress"
                     ? "bg-red-500/20 text-red-400 border border-red-500/50"
                     : getStageState("render") === "completed"
@@ -532,78 +607,40 @@ function ActiveJobCard({
               >
                 <Scissors className="h-4 w-4" />
               </div>
-              <span className="text-xs font-bold text-white">Rendering</span>
-              <span
-                className={cn(
-                  "text-[10px] mt-0.5",
-                  getStageState("render") === "in_progress"
-                    ? "text-red-400 font-semibold"
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-white block">Rendering clips</span>
+                <span
+                  className={cn(
+                    "text-[10px] block font-medium",
+                    getStageState("render") === "in_progress"
+                      ? "text-red-400 font-semibold"
+                      : getStageState("render") === "completed"
+                      ? "text-emerald-400"
+                      : "text-[#64748B]"
+                  )}
+                >
+                  {getStageState("render") === "in_progress"
+                    ? "In Progress"
                     : getStageState("render") === "completed"
                     ? "Completed"
-                    : "Waiting"
-                )}
-              >
-                {getStageState("render") === "in_progress" ? "In Progress" : getStageState("render") === "completed" ? "Completed" : "Waiting"}
-              </span>
+                    : "Waiting"}
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Telemetry Detail Stats Card */}
-          <div className="rounded-xl border border-[#1A1F2E] bg-[#0E111A] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center shrink-0">
-                <FileText className="h-4 w-4" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-white">{currentStage}</h4>
-                <p className="text-[11px] text-[#64748B]">
-                  {activeStatus === "COMPLETED"
-                    ? "All pipeline stages finished. Clips generated and ready for preview."
-                    : activeStatus === "FAILED"
-                    ? initialJob.error_message || "An error occurred during pipeline execution."
-                    : activeStatus === "DOWNLOADING"
-                    ? "Fetching video and extracting audio stream"
-                    : activeStatus === "TRANSCRIBING"
-                    ? "Word-level timestamps & speech recognition inference"
-                    : activeStatus === "ANALYZING"
-                    ? "AI viral moment scoring & hook candidate selection"
-                    : activeStatus === "RENDERING"
-                    ? "Composing 9:16 vertical video & animated captions"
-                    : "Waiting for worker to begin processing"}
+          {/* Failure Alert Banner (Visible only on failure) */}
+          {activeStatus === "FAILED" && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 flex items-start sm:items-center gap-3 text-red-300">
+              <AlertTriangle className="h-5 w-5 text-red-400 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="text-xs">
+                <p className="font-bold text-red-200">Pipeline Execution Failed</p>
+                <p className="text-red-300/90 text-[11px] mt-0.5">
+                  {initialJob.error_message || "An error occurred during video processing. You can try creating a new job."}
                 </p>
               </div>
             </div>
-
-            {/* Metrics Grid */}
-            <div className="flex items-center gap-6 text-xs text-[#94A3B8]">
-              <div>
-                <span className="text-[10px] text-[#64748B] block">Duration</span>
-                <span className="font-semibold text-white">{durationStr || "—"}</span>
-              </div>
-              {transcribeStats.word_count !== undefined && (
-                <div>
-                  <span className="text-[10px] text-[#64748B] block">Words</span>
-                  <span className="font-semibold text-white">
-                    {Number(transcribeStats.word_count).toLocaleString()}
-                  </span>
-                </div>
-              )}
-              {transcribeStats.segment_count !== undefined && (
-                <div>
-                  <span className="text-[10px] text-[#64748B] block">Segments</span>
-                  <span className="font-semibold text-white">
-                    {Number(transcribeStats.segment_count).toLocaleString()}
-                  </span>
-                </div>
-              )}
-              {downloadStats.speed_str && (
-                <div>
-                  <span className="text-[10px] text-[#64748B] block">Download Speed</span>
-                  <span className="font-semibold text-emerald-400">{downloadStats.speed_str}</span>
-                </div>
-              )}
-            </div>
-          </div>
+          )}
 
           {/* Generated Clips Section (Shown when job is completed or rendering clips) */}
           {(activeStatus === "COMPLETED" || clips.length > 0) && (
