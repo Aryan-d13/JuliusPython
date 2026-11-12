@@ -3,7 +3,7 @@
 Implements IJobRepository with support for SQLite and PostgreSQL via SQLAlchemy 2.0.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -262,6 +262,35 @@ class SqliteJobRepository(IJobRepository):
         async with self._session_factory() as session:
             result = await session.execute(query)
             return int(result.scalar() or 0)
+
+    async def reconcile_stale_jobs(self, max_age_hours: float = 2.0) -> int:
+        """Marks any non-terminal jobs older than max_age_hours without active updates as FAILED."""
+        cutoff = datetime.now(UTC) - timedelta(hours=max_age_hours)
+        async with self._session_factory() as session, session.begin():
+            query = (
+                sa.update(JobModel)
+                .where(
+                    JobModel.status.in_([
+                        JobStatus.DOWNLOADING.value,
+                        JobStatus.TRANSCRIBING.value,
+                        JobStatus.ANALYZING.value,
+                        JobStatus.RENDERING.value,
+                        JobStatus.PENDING.value,
+                    ]),
+                    JobModel.updated_at < cutoff,
+                )
+                .values(
+                    status=JobStatus.FAILED.value,
+                    current_stage="Job abandoned (process terminated)",
+                    error_message=f"Job was inactive for >{max_age_hours:.1f} hours; marked failed automatically.",
+                    completed_at=datetime.now(UTC),
+                )
+            )
+            result = await session.execute(query)
+            reconciled = result.rowcount or 0
+            if reconciled > 0:
+                logger.info("reconciled_stale_jobs", count=reconciled, cutoff=cutoff.isoformat())
+            return reconciled
 
     async def close(self) -> None:
         """Disposes the underlying database engine connections."""

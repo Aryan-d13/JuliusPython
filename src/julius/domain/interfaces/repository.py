@@ -42,6 +42,10 @@ class IJobRepository(ABC):
     ) -> int:
         """Counts jobs with optional status and user ID filters."""
 
+    @abstractmethod
+    async def reconcile_stale_jobs(self, max_age_hours: float = 2.0) -> int:
+        """Reconciles stale non-terminal jobs older than max_age_hours to terminal state."""
+
 
 class IUserRepository(ABC):
     """Abstract port for durable User entity persistence."""

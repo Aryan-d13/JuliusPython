@@ -51,6 +51,15 @@ async def lifespan(app: FastAPI):
         created_repo = True
     await deps._repository.init_db()
 
+    # Reconcile any stale/orphaned jobs left from previous interrupted server runs
+    if hasattr(deps._repository, "reconcile_stale_jobs"):
+        try:
+            reconciled = await deps._repository.reconcile_stale_jobs(max_age_hours=2.0)
+            if reconciled > 0:
+                logger.info("reconciled_stale_jobs_on_startup", count=reconciled)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("stale_job_reconciliation_warning", error=str(exc))
+
     # Initialize queue connection & ensure consumer group exists if not already injected
     if deps._queue is None:
         queue = RedisTaskQueue(redis_url=settings.redis_url)

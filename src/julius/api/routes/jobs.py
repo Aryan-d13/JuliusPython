@@ -397,6 +397,8 @@ async def cancel_job(
         )
 
     job.request_cancellation()
+    if not job.status.is_terminal:
+        job.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
     updated = await repo.update(job)
     await event_service.publish_event(
         job_id=updated.id,

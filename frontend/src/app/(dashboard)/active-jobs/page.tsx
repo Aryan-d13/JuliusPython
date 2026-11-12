@@ -27,6 +27,7 @@ import {
   Check,
   FileVideo,
   History,
+  XCircle,
 } from "lucide-react";
 import { useJobs, useJobResults } from "@/hooks/use-jobs";
 import { Job, JobStatus, RenderedClip } from "@/lib/api/types";
@@ -42,14 +43,17 @@ function ActiveJobCard({
   job: initialJob,
   isInitiallyExpanded = false,
   onOpenClipModal,
+  onJobCancelled,
 }: {
   job: Job;
   isInitiallyExpanded?: boolean;
   onOpenClipModal: (clip: RenderedClip, job: Job) => void;
+  onJobCancelled?: (jobId: string) => void;
 }) {
   const router = useRouter();
   const [isExpanded, setIsExpanded] = React.useState(isInitiallyExpanded);
   const [isDownloadingAll, setIsDownloadingAll] = React.useState(false);
+  const [isCancelling, setIsCancelling] = React.useState(false);
 
   // Connect live SSE events for active running jobs
   const { lastEvent } = useJobEvents({
@@ -201,6 +205,23 @@ function ActiveJobCard({
     }
   };
 
+  const handleCancelJob = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm(`Are you sure you want to cancel and dismiss "${displayTitle}"?`)) {
+      return;
+    }
+    setIsCancelling(true);
+    try {
+      await jobsApi.cancelJob(initialJob.id);
+      toast.success("Job Cancelled", `Stopped pipeline for ${displayTitle}`);
+      onJobCancelled?.(initialJob.id);
+    } catch (err: any) {
+      toast.error("Cancellation Failed", err.message || "Failed to cancel job.");
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
   return (
     <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] overflow-hidden transition-all duration-200 hover:border-[#283045] shadow-lg">
       {/* Main Collapsible Card Header */}
@@ -299,6 +320,24 @@ function ActiveJobCard({
             <span className="text-xs text-[#94A3B8] hidden sm:inline">
               ETA: {statusBadge.eta}
             </span>
+
+            {/* Cancel / Dismiss Button */}
+            {!["COMPLETED", "FAILED", "CANCELLED"].includes(activeStatus) && (
+              <button
+                type="button"
+                onClick={handleCancelJob}
+                disabled={isCancelling}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-400 px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                title="Cancel and dismiss this job"
+              >
+                {isCancelling ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">Cancel</span>
+              </button>
+            )}
 
             <button
               onClick={() => setIsExpanded(!isExpanded)}
@@ -689,8 +728,23 @@ export default function ActiveJobsPage() {
 
   // Strictly filter for ACTIVE / IN-PROGRESS / QUEUED jobs only.
   // Completed, Failed, and Cancelled jobs belong in Job History (/history).
+  // Also filter out any zombie jobs older than 4 hours from previous interrupted sessions.
   const activeJobs = React.useMemo(() => {
-    return jobs.filter((j) => !["COMPLETED", "FAILED", "CANCELLED"].includes(j.status));
+    const now = Date.now();
+    return jobs
+      .filter((j) => {
+        if (["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)) return false;
+        const lastTime = new Date(j.updated_at || j.created_at).getTime();
+        if (!isNaN(lastTime) && now - lastTime > 4 * 60 * 60 * 1000) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const timeA = new Date(a.created_at).getTime() || 0;
+        const timeB = new Date(b.created_at).getTime() || 0;
+        return timeB - timeA;
+      });
   }, [jobs]);
 
   // Counts by active subcategory
@@ -806,6 +860,7 @@ export default function ActiveJobsPage() {
               job={job}
               isInitiallyExpanded={idx === 0}
               onOpenClipModal={(clip, j) => setSelectedClipModal({ clip, job: j })}
+              onJobCancelled={() => refetch()}
             />
           ))
         ) : (
