@@ -23,9 +23,15 @@ class UserEntity(BaseModel):
         description="Unique user identifier",
     )
     email: EmailStr = Field(description="Normalized email address")
-    hashed_password: str = Field(description="Cryptographically hashed password (bcrypt)")
+    google_sub: str | None = Field(
+        default=None, description="Immutable Google account subject ID (sub claim)"
+    )
+    hashed_password: str = Field(
+        default="", description="Cryptographically hashed password (optional for OAuth accounts)"
+    )
     full_name: str | None = Field(default=None, description="Display or full legal name")
-    is_verified: bool = Field(default=False, description="Email verification state")
+    avatar_url: str | None = Field(default=None, description="Google profile picture URL")
+    is_verified: bool = Field(default=True, description="Email verification state")
     is_active: bool = Field(default=True, description="Account active state")
     created_at: datetime = Field(default_factory=_utc_now, description="Account creation timestamp")
     updated_at: datetime = Field(default_factory=_utc_now, description="Last account update timestamp")

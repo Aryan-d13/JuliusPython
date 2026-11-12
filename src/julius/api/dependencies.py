@@ -116,6 +116,9 @@ async def get_current_user_optional(
     # 2. Fallback to HttpOnly session cookie
     elif settings.session_cookie_name in request.cookies:
         token = request.cookies[settings.session_cookie_name]
+    # 3. Fallback to query parameter (for media tags, direct downloads, and SSE events)
+    elif "token" in request.query_params:
+        token = request.query_params["token"]
 
     if not token:
         return None
@@ -151,11 +154,6 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return current_user
-    global _queue
-    if _queue is None:
-        settings = get_settings()
-        _queue = RedisTaskQueue(redis_url=settings.redis_url)
-    return _queue
 
 
 async def verify_api_key(

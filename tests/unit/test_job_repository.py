@@ -19,16 +19,19 @@ async def repo():
 async def test_repo_create_and_get(repo: SqliteJobRepository):
     job = JobEntity(
         id="job-repo-01",
+        user_id="user-owner-01",
         source_url="https://youtube.com/watch?v=sample123",
         status=JobStatus.QUEUED,
         current_stage="Enqueued in task broker",
     )
     created = await repo.create(job)
     assert created.id == "job-repo-01"
+    assert created.user_id == "user-owner-01"
 
     retrieved = await repo.get_by_id("job-repo-01")
     assert retrieved is not None
     assert retrieved.id == "job-repo-01"
+    assert retrieved.user_id == "user-owner-01"
     assert retrieved.source_url == "https://youtube.com/watch?v=sample123"
     assert retrieved.status == JobStatus.QUEUED
     assert retrieved.current_stage == "Enqueued in task broker"
@@ -43,7 +46,7 @@ async def test_repo_get_nonexistent_returns_none(repo: SqliteJobRepository):
 
 @pytest.mark.asyncio
 async def test_repo_update_job(repo: SqliteJobRepository):
-    job = JobEntity(id="job-repo-02")
+    job = JobEntity(id="job-repo-02", user_id="user-owner-01")
     await repo.create(job)
 
     # Transition and update metadata
@@ -59,6 +62,7 @@ async def test_repo_update_job(repo: SqliteJobRepository):
     # Re-fetch from DB
     reloaded = await repo.get_by_id("job-repo-02")
     assert reloaded is not None
+    assert reloaded.user_id == "user-owner-01"
     assert reloaded.status == JobStatus.DOWNLOADING
     assert reloaded.stage_progress == 0.2
     assert reloaded.current_stage == "Fetching video stream"
@@ -70,16 +74,16 @@ async def test_repo_update_job(repo: SqliteJobRepository):
 
 @pytest.mark.asyncio
 async def test_repo_update_nonexistent_raises_key_error(repo: SqliteJobRepository):
-    job = JobEntity(id="job-non-existent")
+    job = JobEntity(id="job-non-existent", user_id="user-owner-01")
     with pytest.raises(KeyError, match="not found in database"):
         await repo.update(job)
 
 
 @pytest.mark.asyncio
 async def test_repo_list_jobs_and_filtering(repo: SqliteJobRepository):
-    j1 = JobEntity(id="job-list-1", status=JobStatus.QUEUED)
-    j2 = JobEntity(id="job-list-2", status=JobStatus.DOWNLOADING)
-    j3 = JobEntity(id="job-list-3", status=JobStatus.COMPLETED)
+    j1 = JobEntity(id="job-list-1", user_id="user-A", status=JobStatus.QUEUED)
+    j2 = JobEntity(id="job-list-2", user_id="user-A", status=JobStatus.DOWNLOADING)
+    j3 = JobEntity(id="job-list-3", user_id="user-B", status=JobStatus.COMPLETED)
 
     await repo.create(j1)
     await repo.create(j2)
@@ -88,26 +92,34 @@ async def test_repo_list_jobs_and_filtering(repo: SqliteJobRepository):
     all_jobs = await repo.list_jobs(limit=10)
     assert len(all_jobs) == 3
 
-    # Filter by status
-    completed_jobs = await repo.list_jobs(status=JobStatus.COMPLETED)
-    assert len(completed_jobs) == 1
-    assert completed_jobs[0].id == "job-list-3"
+    # Filter by user_id
+    user_a_jobs = await repo.list_jobs(user_id="user-A")
+    assert len(user_a_jobs) == 2
+    assert {j.id for j in user_a_jobs} == {"job-list-1", "job-list-2"}
 
-    queued_jobs = await repo.list_jobs(status=JobStatus.QUEUED)
-    assert len(queued_jobs) == 1
-    assert queued_jobs[0].id == "job-list-1"
+    user_b_jobs = await repo.list_jobs(user_id="user-B")
+    assert len(user_b_jobs) == 1
+    assert user_b_jobs[0].id == "job-list-3"
+
+    # Filter by status and user_id
+    queued_user_a = await repo.list_jobs(status=JobStatus.QUEUED, user_id="user-A")
+    assert len(queued_user_a) == 1
+    assert queued_user_a[0].id == "job-list-1"
 
 
 @pytest.mark.asyncio
 async def test_repo_count_and_delete(repo: SqliteJobRepository):
-    j1 = JobEntity(id="job-del-1", status=JobStatus.FAILED)
-    j2 = JobEntity(id="job-del-2", status=JobStatus.QUEUED)
+    j1 = JobEntity(id="job-del-1", user_id="user-A", status=JobStatus.FAILED)
+    j2 = JobEntity(id="job-del-2", user_id="user-B", status=JobStatus.QUEUED)
 
     await repo.create(j1)
     await repo.create(j2)
 
     total_count = await repo.count_jobs()
     assert total_count == 2
+
+    count_user_a = await repo.count_jobs(user_id="user-A")
+    assert count_user_a == 1
 
     failed_count = await repo.count_jobs(status=JobStatus.FAILED)
     assert failed_count == 1

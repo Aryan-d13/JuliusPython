@@ -39,6 +39,7 @@ async def test_sse_stream_initial_snapshot(tmp_path):
 
     job = JobEntity(
         id="job-sse-001",
+        user_id="user-123",
         source_url="https://example.com/test.mp4",
         status=JobStatus.QUEUED,
         current_stage="QUEUED",
@@ -72,6 +73,7 @@ async def test_sse_stream_terminal_job_ends_immediately(tmp_path):
 
     job = JobEntity(
         id="job-sse-term",
+        user_id="user-123",
         source_url="https://example.com/test.mp4",
         status=JobStatus.COMPLETED,
         current_stage="COMPLETED",
@@ -110,6 +112,7 @@ async def test_sse_stream_last_event_id_offset(tmp_path):
 
     job = JobEntity(
         id="job-sse-reconnect",
+        user_id="user-123",
         source_url="https://example.com/test.mp4",
         status=JobStatus.COMPLETED,
         current_stage="COMPLETED",
@@ -142,6 +145,7 @@ async def test_sse_pubsub_broadcast_and_heartbeat(tmp_path):
 
     job = JobEntity(
         id="job-sse-live",
+        user_id="user-123",
         source_url="https://example.com/test.mp4",
         status=JobStatus.DOWNLOADING,
         current_stage="DOWNLOADING",

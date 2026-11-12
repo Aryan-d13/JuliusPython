@@ -4,11 +4,20 @@ import hashlib
 
 from fastapi.testclient import TestClient
 
-from julius.api.dependencies import set_app_dependencies
+from julius.api.dependencies import get_current_user, set_app_dependencies
 from julius.api.main import create_app
 from julius.config.settings import Settings
+from julius.domain.models.user import UserEntity
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
 from julius.infrastructure.storage.sqlite_repository import SqliteJobRepository
+
+TEST_USER = UserEntity(
+    id="test-auth-user",
+    email="authtest@julius.ai",
+    full_name="Auth Tester",
+    is_active=True,
+    is_verified=True,
+)
 
 
 def test_api_auth_disabled_allows_access(tmp_path):
@@ -20,6 +29,7 @@ def test_api_auth_disabled_allows_access(tmp_path):
     repo = SqliteJobRepository(db_url="sqlite+aiosqlite:///:memory:")
     queue = RedisTaskQueue(stream_key="test:stream:auth")
     set_app_dependencies(repo=repo, queue=queue)
+    app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
     with TestClient(app) as client:
         # Protected endpoint accessed without API key
@@ -74,6 +84,7 @@ def test_api_auth_accepts_valid_header_and_bearer(tmp_path):
     repo = SqliteJobRepository(db_url="sqlite+aiosqlite:///:memory:")
     queue = RedisTaskQueue(stream_key="test:stream:auth")
     set_app_dependencies(repo=repo, queue=queue)
+    app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
     with TestClient(app) as client:
         # Via X-API-Key header
@@ -115,6 +126,7 @@ def test_rate_limiter_middleware_throttles(tmp_path):
     repo = SqliteJobRepository(db_url="sqlite+aiosqlite:///:memory:")
     queue = RedisTaskQueue(stream_key="test:stream:auth")
     set_app_dependencies(repo=repo, queue=queue)
+    app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
     with TestClient(app) as client:
         # First 3 requests succeed

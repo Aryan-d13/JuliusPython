@@ -51,6 +51,21 @@ class Settings(BaseSettings):
     session_cookie_samesite: Literal["lax", "strict", "none"] = Field(
         default="lax", description="SameSite policy for session cookies"
     )
+    google_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_google_client_id", "google_client_id"),
+        description="Google OAuth 2.0 Web Client ID",
+    )
+    google_client_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_google_client_secret", "google_client_secret"),
+        description="Google OAuth 2.0 Web Client Secret",
+    )
+    enable_dev_mock_auth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("julius_enable_dev_mock_auth", "enable_dev_mock_auth"),
+        description="Strictly gated flag for local dev authentication simulation (disabled by default)",
+    )
 
     # API Server Configuration
     api_host: str = Field(default="0.0.0.0", description="FastAPI host bind address")

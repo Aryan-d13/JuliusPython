@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/layout/logo";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useJobs } from "@/hooks/use-jobs";
 
@@ -28,6 +29,7 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, signOut } = useAuth();
   const { data: jobList } = useJobs({ limit: 50 });
 
@@ -204,15 +206,23 @@ export function Sidebar({
               className="flex items-center justify-between rounded-xl border border-[#1C2130] bg-[#0E111A] p-2 cursor-pointer hover:border-[#283045] transition-colors"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-tr from-red-600 to-red-800 text-xs font-bold text-white shadow-sm">
-                  {user?.full_name ? user.full_name[0].toUpperCase() : "A"}
-                </div>
+                {user?.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt=""
+                    className="h-8 w-8 rounded-lg object-cover shrink-0 border border-[#232A3E]"
+                  />
+                ) : (
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-tr from-red-600 to-red-800 text-xs font-bold text-white shadow-sm">
+                    {user?.full_name ? user.full_name[0].toUpperCase() : (user?.email ? user.email[0].toUpperCase() : "U")}
+                  </div>
+                )}
                 <div className="truncate">
                   <p className="text-xs font-semibold text-white truncate">
-                    {user?.full_name || "Aryan Sharma"}
+                    {user?.full_name || user?.email || "User"}
                   </p>
                   <p className="text-[10px] text-[#64748B] truncate">
-                    {user?.email || "aryan@julius.ai"}
+                    {user?.email || "Google Account"}
                   </p>
                 </div>
               </div>
@@ -236,8 +246,12 @@ export function Sidebar({
                   Account Settings
                 </Link>
                 <button
-                  onClick={handleSignOut}
-                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors"
+                  onClick={async () => {
+                    queryClient.clear();
+                    await signOut();
+                    router.push("/");
+                  }}
+                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors cursor-pointer"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   Sign Out

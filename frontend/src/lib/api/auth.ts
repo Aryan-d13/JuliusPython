@@ -27,6 +27,22 @@ export interface UpdatePasswordPayload {
 }
 
 export const authApi = {
+  async googleSignIn(credential: string): Promise<AuthResponse> {
+    const res = await apiClient.post<AuthResponse>("/auth/google", { credential });
+    if (typeof window !== "undefined" && res.data.token) {
+      sessionStorage.setItem("julius_token", res.data.token);
+    }
+    return res.data;
+  },
+
+  async devMockSignIn(email: string, full_name?: string): Promise<AuthResponse> {
+    const res = await apiClient.post<AuthResponse>("/auth/dev-mock", { email, full_name });
+    if (typeof window !== "undefined" && res.data.token) {
+      sessionStorage.setItem("julius_token", res.data.token);
+    }
+    return res.data;
+  },
+
   async signUp(payload: SignUpPayload): Promise<User> {
     const res = await apiClient.post<User>("/auth/signup", payload);
     return res.data;

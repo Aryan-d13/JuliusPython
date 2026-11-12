@@ -828,6 +828,7 @@ def jobs_submit(
     source: str = typer.Argument(..., help="Path to video file or YouTube URL"),
     job_id: str | None = typer.Option(None, "--job-id", "-j", help="Custom job identifier"),
     priority: int = typer.Option(0, "--priority", "-p", help="Job priority"),
+    user_id: str = typer.Option("cli-operator", "--user-id", "-u", help="Owner user ID for the job"),
     redis_url: str | None = typer.Option(None, "--redis-url", help="Redis connection URL"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database connection URL"),
 ):
@@ -842,6 +843,7 @@ def jobs_submit(
     is_url = source.startswith(("http://", "https://"))
     job = JobEntity(
         id=active_job_id,
+        user_id=user_id,
         source_url=source if is_url else None,
         local_source_path=None if is_url else str(Path(source).resolve()),
         status=JobStatus.QUEUED,

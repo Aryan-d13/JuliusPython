@@ -928,6 +928,7 @@ export default function ActiveJobsPage() {
                 autoPlay
                 playsInline
                 preload="metadata"
+                crossOrigin="use-credentials"
                 className="h-full w-full object-contain"
               />
             </div>

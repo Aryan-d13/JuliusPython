@@ -34,9 +34,13 @@ class UserModel(Base):
 
     id: Mapped[str] = mapped_column(sa.String(64), primary_key=True, index=True)
     email: Mapped[str] = mapped_column(sa.String(255), unique=True, index=True, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    google_sub: Mapped[str | None] = mapped_column(
+        sa.String(255), unique=True, index=True, nullable=True
+    )
+    hashed_password: Mapped[str] = mapped_column(sa.String(255), default="", nullable=False)
     full_name: Mapped[str | None] = mapped_column(sa.String(128), nullable=True)
-    is_verified: Mapped[bool] = mapped_column(sa.Boolean, default=False, nullable=False)
+    avatar_url: Mapped[str | None] = mapped_column(sa.String(512), nullable=True)
+    is_verified: Mapped[bool] = mapped_column(sa.Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(sa.Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, index=True
@@ -48,9 +52,12 @@ class JobModel(Base):
     """SQLAlchemy model representing a persistent video processing job record."""
 
     __tablename__ = "jobs"
+    __table_args__ = (
+        sa.Index("ix_jobs_user_id_created_at", "user_id", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(sa.String(64), primary_key=True, index=True)
-    user_id: Mapped[str | None] = mapped_column(sa.String(64), index=True, nullable=True)
+    user_id: Mapped[str] = mapped_column(sa.String(64), index=True, nullable=False)
     source_url: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     local_source_path: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     video_language: Mapped[str] = mapped_column(sa.String(16), default="auto", nullable=False)
@@ -376,8 +383,10 @@ class SqliteUserRepository(IUserRepository):
         model = UserModel(
             id=user.id,
             email=user.email.lower().strip(),
+            google_sub=user.google_sub,
             hashed_password=user.hashed_password,
             full_name=user.full_name,
+            avatar_url=user.avatar_url,
             is_verified=user.is_verified,
             is_active=user.is_active,
             created_at=user.created_at,
@@ -407,6 +416,17 @@ class SqliteUserRepository(IUserRepository):
                 return None
             return self._to_entity(model)
 
+    async def get_by_google_sub(self, google_sub: str) -> UserEntity | None:
+        """Retrieves a UserEntity by unique Google account subject ID."""
+        clean_sub = google_sub.strip()
+        query = sa.select(UserModel).where(UserModel.google_sub == clean_sub)
+        async with self._session_factory() as session:
+            result = await session.execute(query)
+            model = result.scalar_one_or_none()
+            if model is None:
+                return None
+            return self._to_entity(model)
+
     async def update(self, user: UserEntity) -> UserEntity:
         """Updates an existing UserEntity record."""
         async with self._session_factory() as session, session.begin():
@@ -415,8 +435,10 @@ class SqliteUserRepository(IUserRepository):
                 raise KeyError(f"User with id {user.id} not found in database")
 
             model.email = user.email.lower().strip()
+            model.google_sub = user.google_sub
             model.hashed_password = user.hashed_password
             model.full_name = user.full_name
+            model.avatar_url = user.avatar_url
             model.is_verified = user.is_verified
             model.is_active = user.is_active
             model.updated_at = user.updated_at
@@ -433,8 +455,10 @@ class SqliteUserRepository(IUserRepository):
         return UserEntity(
             id=model.id,
             email=model.email,
+            google_sub=model.google_sub,
             hashed_password=model.hashed_password,
             full_name=model.full_name,
+            avatar_url=model.avatar_url,
             is_verified=model.is_verified,
             is_active=model.is_active,
             created_at=_ensure_utc(model.created_at) or datetime.now(UTC),

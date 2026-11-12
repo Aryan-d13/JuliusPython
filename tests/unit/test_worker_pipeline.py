@@ -131,7 +131,7 @@ def mock_use_cases(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_worker_process_one_job_success(repo, mock_queue, mock_use_cases, tmp_path):
     ingest, transcribe, analyze, render = mock_use_cases
-    job = JobEntity(id="job-wk-01", source_url="https://youtube.com/watch?v=123")
+    job = JobEntity(id="job-wk-01", user_id="user-worker-test", source_url="https://youtube.com/watch?v=123")
     await repo.create(job)
 
     # Setup queue to return this job
@@ -171,7 +171,7 @@ async def test_worker_handles_cancellation_during_pipeline(
     repo, mock_queue, mock_use_cases, tmp_path
 ):
     ingest, transcribe, analyze, render = mock_use_cases
-    job = JobEntity(id="job-wk-cancel", source_url="https://youtube.com/watch?v=123")
+    job = JobEntity(id="job-wk-cancel", user_id="user-worker-test", source_url="https://youtube.com/watch?v=123")
     await repo.create(job)
 
     mock_queue.dequeue_message.return_value = ("msg-02", "job-wk-cancel", 0)
@@ -213,7 +213,7 @@ async def test_worker_handles_pipeline_failure_and_nacks(
     repo, mock_queue, mock_use_cases, tmp_path
 ):
     ingest, transcribe, analyze, render = mock_use_cases
-    job = JobEntity(id="job-wk-fail", source_url="https://youtube.com/watch?v=123", max_retries=3)
+    job = JobEntity(id="job-wk-fail", user_id="user-worker-test", source_url="https://youtube.com/watch?v=123", max_retries=3)
     await repo.create(job)
 
     mock_queue.dequeue_message.return_value = ("msg-03", "job-wk-fail", 1)
@@ -255,7 +255,7 @@ async def test_worker_handles_pipeline_failure_and_nacks(
 
 @pytest.mark.asyncio
 async def test_worker_skips_when_lease_cannot_be_acquired(repo, mock_queue, tmp_path):
-    job = JobEntity(id="job-wk-no-lease", source_url="https://youtube.com/watch?v=123")
+    job = JobEntity(id="job-wk-no-lease", user_id="user-worker-test", source_url="https://youtube.com/watch?v=123")
     await repo.create(job)
 
     mock_queue.dequeue_message.return_value = ("msg-04", "job-wk-no-lease", 0)

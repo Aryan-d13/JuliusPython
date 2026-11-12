@@ -454,6 +454,7 @@ export default function JobHistoryPage() {
                 autoPlay
                 playsInline
                 preload="metadata"
+                crossOrigin="use-credentials"
                 className="h-full w-full object-contain"
               />
             </div>

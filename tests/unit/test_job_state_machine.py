@@ -6,7 +6,7 @@ from julius.domain.models.job import JobEntity, JobStatus
 
 
 def test_job_default_initial_state():
-    job = JobEntity(id="job-sm-01")
+    job = JobEntity(id="job-sm-01", user_id="user-sm")
     assert job.status in (JobStatus.QUEUED, JobStatus.PENDING)
     assert job.current_stage == "Waiting for available worker..."
     assert job.stage_progress == 0.0
@@ -16,7 +16,7 @@ def test_job_default_initial_state():
 
 
 def test_valid_forward_lifecycle_transitions():
-    job = JobEntity(id="job-sm-02")
+    job = JobEntity(id="job-sm-02", user_id="user-sm")
 
     # QUEUED -> DOWNLOADING
     job.transition_to(JobStatus.DOWNLOADING, progress=0.1, stage="Downloading source media")
@@ -53,7 +53,7 @@ def test_valid_forward_lifecycle_transitions():
 
 
 def test_invalid_state_transitions_raise_value_error():
-    job = JobEntity(id="job-sm-03")
+    job = JobEntity(id="job-sm-03", user_id="user-sm")
 
     # Cannot jump directly from QUEUED to RENDERING or COMPLETED
     with pytest.raises(
@@ -75,7 +75,7 @@ def test_invalid_state_transitions_raise_value_error():
 
 
 def test_terminal_state_rejects_further_transitions():
-    job = JobEntity(id="job-sm-04")
+    job = JobEntity(id="job-sm-04", user_id="user-sm")
     job.transition_to(JobStatus.DOWNLOADING)
     job.transition_to(JobStatus.PREPARING_AUDIO)
     job.transition_to(JobStatus.TRANSCRIBING)
@@ -94,7 +94,7 @@ def test_terminal_state_rejects_further_transitions():
 
 
 def test_mark_failed_records_structured_diagnostics():
-    job = JobEntity(id="job-sm-05")
+    job = JobEntity(id="job-sm-05", user_id="user-sm")
     job.transition_to(JobStatus.DOWNLOADING)
 
     error_diag = {
@@ -112,7 +112,7 @@ def test_mark_failed_records_structured_diagnostics():
 
 
 def test_request_cancellation_queued_job():
-    job = JobEntity(id="job-sm-06")
+    job = JobEntity(id="job-sm-06", user_id="user-sm")
     assert job.status == JobStatus.QUEUED
 
     job.request_cancellation()
@@ -122,7 +122,7 @@ def test_request_cancellation_queued_job():
 
 
 def test_request_cancellation_active_job():
-    job = JobEntity(id="job-sm-07")
+    job = JobEntity(id="job-sm-07", user_id="user-sm")
     job.transition_to(JobStatus.DOWNLOADING)
 
     job.request_cancellation()
@@ -137,7 +137,7 @@ def test_request_cancellation_active_job():
 
 
 def test_reset_for_retry_policy():
-    job = JobEntity(id="job-sm-08", max_retries=2)
+    job = JobEntity(id="job-sm-08", user_id="user-sm", max_retries=2)
     job.transition_to(JobStatus.DOWNLOADING)
     job.mark_failed("Temporary network timeout")
 
@@ -166,7 +166,7 @@ def test_reset_for_retry_policy():
 
 
 def test_cannot_retry_active_job():
-    job = JobEntity(id="job-sm-09")
+    job = JobEntity(id="job-sm-09", user_id="user-sm")
     job.transition_to(JobStatus.DOWNLOADING)
 
     with pytest.raises(ValueError, match="Cannot retry job in active"):
@@ -174,7 +174,7 @@ def test_cannot_retry_active_job():
 
 
 def test_progress_clamping():
-    job = JobEntity(id="job-sm-10")
+    job = JobEntity(id="job-sm-10", user_id="user-sm")
     job.transition_to(JobStatus.DOWNLOADING, progress=1.5)
     assert job.stage_progress == 1.0
 

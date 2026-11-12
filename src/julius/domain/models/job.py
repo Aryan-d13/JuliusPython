@@ -86,8 +86,8 @@ class JobEntity(BaseModel):
     """Aggregate root representing an end-to-end video processing job."""
 
     id: str = Field(..., description="Unique job identifier")
-    user_id: str | None = Field(
-        default=None, description="Owner user ID for multi-tenant isolation"
+    user_id: str = Field(
+        ..., description="Owner user ID for strict multi-tenant isolation"
     )
     source_url: str | None = Field(
         default=None, description="Remote source URL if ingested via network"

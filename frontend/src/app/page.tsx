@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import Script from "next/script";
 import { useRouter } from "next/navigation";
 import {
   Link2,
@@ -23,21 +24,72 @@ import { useAuth } from "@/hooks/use-auth";
 
 export default function LandingPage() {
   const router = useRouter();
-  const { signInWithGoogle } = useAuth();
+  const { signInWithGoogle, user } = useAuth();
   const [isLoggingIn, setIsLoggingIn] = React.useState(false);
+  const [gsiLoaded, setGsiLoaded] = React.useState(false);
 
-  const handleGoogleLogin = async () => {
-    setIsLoggingIn(true);
-    try {
-      await signInWithGoogle();
-      router.push("/active-jobs");
-    } finally {
-      setIsLoggingIn(false);
+  const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
+  // If already authenticated, redirect immediately to create-job
+  React.useEffect(() => {
+    if (user) {
+      router.replace("/create-job");
     }
+  }, [user, router]);
+
+  const handleCredentialResponse = React.useCallback(
+    async (response: { credential: string }) => {
+      setIsLoggingIn(true);
+      try {
+        await signInWithGoogle(response.credential);
+        router.push("/create-job");
+      } catch (err) {
+        console.error("Google sign-in error:", err);
+        router.push("/signin");
+      } finally {
+        setIsLoggingIn(false);
+      }
+    },
+    [signInWithGoogle, router]
+  );
+
+  React.useEffect(() => {
+    if (gsiLoaded && googleClientId && typeof window !== "undefined" && window.google) {
+      try {
+        window.google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: handleCredentialResponse,
+          auto_select: false,
+        });
+      } catch (e) {
+        console.error("Error initializing Google Identity Services:", e);
+      }
+    }
+  }, [gsiLoaded, googleClientId, handleCredentialResponse]);
+
+  const handleGoogleLogin = () => {
+    if (googleClientId && typeof window !== "undefined" && window.google?.accounts?.id) {
+      try {
+        window.google.accounts.id.prompt((notification: any) => {
+          if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
+            router.push("/signin");
+          }
+        });
+        return;
+      } catch {
+        // Fallback to signin page
+      }
+    }
+    router.push("/signin");
   };
 
   return (
     <div className="relative min-h-screen bg-[#07080B] text-[#F8FAFC] flex flex-col justify-between overflow-x-hidden">
+      <Script
+        src="https://accounts.google.com/gsi/client"
+        strategy="afterInteractive"
+        onLoad={() => setGsiLoaded(true)}
+      />
       {/* Ambient Crimson Mesh Backlights */}
       <div className="fixed inset-0 pointer-events-none z-0">
         <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[900px] h-[550px] bg-red-600/12 rounded-full blur-[160px]" />

@@ -599,6 +599,7 @@ function ProjectDetailContent() {
                 autoPlay
                 playsInline
                 preload="metadata"
+                crossOrigin="use-credentials"
                 className="h-full w-full object-contain"
                 onError={() => setVideoLoadError(true)}
               />

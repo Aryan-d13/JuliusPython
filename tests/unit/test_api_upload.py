@@ -5,11 +5,20 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from julius.api.dependencies import set_app_dependencies
+from julius.api.dependencies import get_current_user, set_app_dependencies
 from julius.api.main import create_app
 from julius.config.settings import Settings
+from julius.domain.models.user import UserEntity
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
 from julius.infrastructure.storage.sqlite_repository import SqliteJobRepository
+
+TEST_USER = UserEntity(
+    id="test-upload-user-1",
+    email="uploader@julius.ai",
+    full_name="Upload Tester",
+    is_active=True,
+    is_verified=True,
+)
 
 
 def setup_upload_test_app(tmp_path, max_size_bytes: int = 50 * 1024 * 1024):
@@ -23,6 +32,7 @@ def setup_upload_test_app(tmp_path, max_size_bytes: int = 50 * 1024 * 1024):
     repo = SqliteJobRepository(db_url=f"sqlite+aiosqlite:///{tmp_path}/test_upload.db")
     queue = RedisTaskQueue(stream_key=f"test:stream:upload:{tmp_path.name}")
     set_app_dependencies(repo=repo, queue=queue)
+    app.dependency_overrides[get_current_user] = lambda: TEST_USER
     return app, settings
 
 

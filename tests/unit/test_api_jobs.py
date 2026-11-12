@@ -2,13 +2,22 @@
 
 from fastapi.testclient import TestClient
 
-from julius.api.dependencies import set_app_dependencies
+from julius.api.dependencies import get_current_user, set_app_dependencies
 from julius.api.main import create_app
 from julius.config.settings import Settings
 from julius.domain.models.clip import ClipCandidate
 from julius.domain.models.job import JobStatus
+from julius.domain.models.user import UserEntity
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
 from julius.infrastructure.storage.sqlite_repository import SqliteJobRepository
+
+TEST_USER = UserEntity(
+    id="test-user-123",
+    email="test@julius.ai",
+    full_name="Test Operator",
+    is_active=True,
+    is_verified=True,
+)
 
 
 def setup_test_app(tmp_path):
@@ -20,6 +29,7 @@ def setup_test_app(tmp_path):
     repo = SqliteJobRepository(db_url=f"sqlite+aiosqlite:///{tmp_path}/test.db")
     queue = RedisTaskQueue(stream_key=f"test:stream:jobs:{tmp_path.name}")
     set_app_dependencies(repo=repo, queue=queue)
+    app.dependency_overrides[get_current_user] = lambda: TEST_USER
     return app, repo, queue
 
 

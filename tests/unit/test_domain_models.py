@@ -24,9 +24,11 @@ class TestJobEntity:
     def test_job_entity_creation_defaults(self):
         job = JobEntity(
             id="job-123",
+            user_id="user-123",
             source_url="https://youtube.com/watch?v=sample123",
         )
         assert job.id == "job-123"
+        assert job.user_id == "user-123"
         assert job.source_url == "https://youtube.com/watch?v=sample123"
         assert job.status == JobStatus.PENDING
         assert job.stage_progress == 0.0
@@ -36,7 +38,7 @@ class TestJobEntity:
         assert job.clips == []
 
     def test_job_state_transitions(self):
-        job = JobEntity(id="job-123", source_url="https://example.com/video.mp4")
+        job = JobEntity(id="job-123", user_id="user-123", source_url="https://example.com/video.mp4")
 
         job.transition_to(JobStatus.INGESTING, progress=0.1)
         assert job.status == JobStatus.INGESTING
@@ -56,13 +58,13 @@ class TestJobEntity:
         assert job.stage_progress == 1.0
 
     def test_job_failure_transition_records_error(self):
-        job = JobEntity(id="job-123", source_url="https://example.com/video.mp4")
+        job = JobEntity(id="job-123", user_id="user-123", source_url="https://example.com/video.mp4")
         job.mark_failed("Network timeout during download")
         assert job.status == JobStatus.FAILED
         assert job.error_message == "Network timeout during download"
 
     def test_invalid_state_transition_raises_error(self):
-        job = JobEntity(id="job-123", source_url="https://example.com/video.mp4")
+        job = JobEntity(id="job-123", user_id="user-123", source_url="https://example.com/video.mp4")
 
         # Invalid direct jump
         with pytest.raises(ValueError, match="Invalid state transition"):

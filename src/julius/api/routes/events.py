@@ -5,10 +5,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
 from fastapi.responses import StreamingResponse
 
-from julius.api.dependencies import get_repository
+from julius.api.dependencies import get_current_user, get_repository
 from julius.api.services.event_service import EventService
 from julius.config.settings import Settings, get_settings
 from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.models.user import UserEntity
 
 router = APIRouter(tags=["Events"])
 
@@ -35,15 +36,16 @@ def get_event_service(settings: Annotated[Settings, Depends(get_settings)]) -> E
 )
 async def stream_job_events(
     job_id: Annotated[str, Path(description="Target job identifier")],
+    current_user: Annotated[UserEntity, Depends(get_current_user)],
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
     last_event_id_query: Annotated[str | None, Query(alias="last_event_id")] = None,
     repository: Annotated[IJobRepository, Depends(get_repository)] = None,
     event_service: Annotated[EventService, Depends(get_event_service)] = None,
 ) -> StreamingResponse:
     """Streams live job status changes, stage progress, and terminal events via Server-Sent Events."""
-    # Verify job existence before opening stream
+    # Verify job existence and tenant ownership before opening stream
     existing = await repository.get_by_id(job_id)
-    if existing is None:
+    if existing is None or existing.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"code": "NOT_FOUND", "message": f"Job {job_id} not found."}},

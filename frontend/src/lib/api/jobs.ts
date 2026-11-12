@@ -108,11 +108,15 @@ export const jobsApi = {
   },
 
   getClipVideoUrl(jobId: string, clipId: string): string {
-    return `${API_BASE_URL}/api/v1/jobs/${jobId}/clips/${clipId}/video`;
+    const token = typeof window !== "undefined" ? sessionStorage.getItem("julius_token") : null;
+    const base = `${API_BASE_URL}/api/v1/jobs/${jobId}/clips/${clipId}/video`;
+    return token ? `${base}?token=${encodeURIComponent(token)}` : base;
   },
 
   getClipThumbnailUrl(jobId: string, clipId: string): string {
-    return `${API_BASE_URL}/api/v1/jobs/${jobId}/clips/${clipId}/thumbnail`;
+    const token = typeof window !== "undefined" ? sessionStorage.getItem("julius_token") : null;
+    const base = `${API_BASE_URL}/api/v1/jobs/${jobId}/clips/${clipId}/thumbnail`;
+    return token ? `${base}?token=${encodeURIComponent(token)}` : base;
   },
 };
 

@@ -112,9 +112,18 @@ export function useJobEvents({
       eventSourceRef.current = null;
     }
 
+    const token = typeof window !== "undefined" ? sessionStorage.getItem("julius_token") : null;
     let streamUrl = `${API_BASE_URL}/api/v1/jobs/${jobId}/events`;
+    const params = new URLSearchParams();
     if (lastEventIdRef.current) {
-      streamUrl += `?last_event_id=${encodeURIComponent(lastEventIdRef.current)}`;
+      params.set("last_event_id", lastEventIdRef.current);
+    }
+    if (token) {
+      params.set("token", token);
+    }
+    const queryString = params.toString();
+    if (queryString) {
+      streamUrl += `?${queryString}`;
     }
 
     try {

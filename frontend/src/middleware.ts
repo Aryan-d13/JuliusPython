@@ -1,41 +1,48 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { jwtVerify } from "jose";
 
-export function middleware(request: NextRequest) {
+const JWT_SECRET_STRING =
+  process.env.JULIUS_JWT_SECRET_KEY ||
+  process.env.NEXT_PUBLIC_JWT_SECRET_KEY ||
+  "julius-development-secret-key-change-in-production-min-32-bytes";
+
+const JWT_SECRET = new TextEncoder().encode(JWT_SECRET_STRING);
+
+async function verifySessionToken(token?: string | null): Promise<boolean> {
+  if (!token) return false;
+  try {
+    const { payload } = await jwtVerify(token, JWT_SECRET, {
+      algorithms: ["HS256"],
+    });
+    return Boolean(payload && payload.sub);
+  } catch {
+    return false;
+  }
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const sessionCookie = request.cookies.get("julius_session");
-  const isAuthenticated = Boolean(sessionCookie && sessionCookie.value);
+  const isAuthenticated = await verifySessionToken(sessionCookie?.value);
 
-  const isAuthRoute =
-    pathname.startsWith("/signin") ||
-    pathname.startsWith("/signup") ||
-    pathname.startsWith("/forgot-password") ||
-    pathname.startsWith("/reset-password");
+  // 1. Explicitly allowlisted public paths (Default-Deny architecture)
+  const isPublicRoute =
+    pathname === "/" ||
+    pathname === "/signin" ||
+    pathname.startsWith("/auth") ||
+    pathname.startsWith("/api/auth");
 
-  const isProtectedRoute =
-    pathname.startsWith("/dashboard") ||
-    pathname.startsWith("/projects") ||
-    pathname.startsWith("/settings");
-
-  // If already authenticated and trying to access signin/signup, redirect to dashboard
-  if (isAuthenticated && isAuthRoute) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+  // 2. If authenticated and accessing landing page or signin, redirect to primary workspace (/create-job)
+  if (isAuthenticated && (pathname === "/" || pathname === "/signin")) {
+    return NextResponse.redirect(new URL("/create-job", request.url));
   }
 
-  // If unauthenticated and trying to access protected route, redirect to signin
-  if (!isAuthenticated && isProtectedRoute) {
-    const signInUrl = new URL("/signin", request.url);
-    signInUrl.searchParams.set("redirect", pathname);
-    return NextResponse.redirect(signInUrl);
-  }
-
-  // If accessing root "/", redirect based on auth status
-  if (pathname === "/") {
-    if (isAuthenticated) {
-      return NextResponse.redirect(new URL("/dashboard", request.url));
-    } else {
-      return NextResponse.redirect(new URL("/signin", request.url));
-    }
+  // 3. Default-Deny: If unauthenticated and accessing ANY non-public route, redirect to home with redirect param
+  if (!isAuthenticated && !isPublicRoute) {
+    const loginUrl = new URL("/", request.url);
+    loginUrl.searchParams.set("redirect", pathname);
+    return NextResponse.redirect(loginUrl);
   }
 
   return NextResponse.next();
@@ -50,7 +57,7 @@ export const config = {
      * - _next/image (image optimization files)
      * - favicon.ico, sitemap.xml, robots.txt (metadata files)
      */
-    "/((?!api|_next/static|_next/image|favicon.ico).*)",
+    "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
   ],
 };
 

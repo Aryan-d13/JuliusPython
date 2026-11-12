@@ -63,6 +63,10 @@ class IUserRepository(ABC):
         """Retrieves a UserEntity by its unique email address."""
 
     @abstractmethod
+    async def get_by_google_sub(self, google_sub: str) -> UserEntity | None:
+        """Retrieves a UserEntity by its immutable Google account subject ID."""
+
+    @abstractmethod
     async def update(self, user: UserEntity) -> UserEntity:
         """Updates an existing UserEntity record."""
 
