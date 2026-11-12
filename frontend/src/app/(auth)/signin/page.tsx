@@ -28,76 +28,78 @@ function SignInContent() {
     }
   }, [user, redirectPath, router]);
 
-  const handleCredentialResponse = React.useCallback(
-    async (response: { credential: string }) => {
-      setErrorMsg(null);
-      setIsSubmitting(true);
-      try {
-        await signInWithGoogle(response.credential);
-        toast.success("Welcome to Julius!", "Successfully signed in with Google.");
-        router.push(redirectPath);
-      } catch (err: unknown) {
-        const error = err as Error;
-        setErrorMsg(error.message || "Failed to sign in with Google.");
-      } finally {
-        setIsSubmitting(false);
-      }
-    },
-    [signInWithGoogle, redirectPath, router]
-  );
+  const handleCredentialResponse = async (response: { credential: string }) => {
+    setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      await signInWithGoogle(response.credential);
+      toast.success("Welcome to Julius!", "Successfully signed in with Google.");
+      router.push(redirectPath);
+    } catch (err: unknown) {
+      const error = err as Error;
+      setErrorMsg(error.message || "Failed to sign in with Google.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
-  const initGsi = React.useCallback(() => {
-    if (typeof window === "undefined" || !window.google || !googleClientId) {
+  const responseHandlerRef = React.useRef(handleCredentialResponse);
+  responseHandlerRef.current = handleCredentialResponse;
+
+  const hasRenderedRef = React.useRef(false);
+
+  const renderGoogleButton = React.useCallback(() => {
+    if (
+      typeof window === "undefined" ||
+      !window.google ||
+      !googleClientId ||
+      !googleBtnRef.current ||
+      hasRenderedRef.current
+    ) {
       return;
     }
 
     try {
       window.google.accounts.id.initialize({
         client_id: googleClientId,
-        callback: handleCredentialResponse,
+        callback: (res: { credential: string }) => responseHandlerRef.current(res),
         auto_select: false,
+        cancel_on_tap_outside: true,
+        use_fedcm_for_prompt: false,
       });
 
-      if (googleBtnRef.current) {
-        googleBtnRef.current.innerHTML = "";
-        window.google.accounts.id.renderButton(googleBtnRef.current, {
-          theme: "filled_black",
-          size: "large",
-          shape: "pill",
-          text: "continue_with",
-          width: 280,
-        });
-      }
+      googleBtnRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "filled_black",
+        size: "large",
+        shape: "pill",
+        text: "continue_with",
+        width: 280,
+      });
+
+      hasRenderedRef.current = true;
     } catch (e) {
       console.error("Failed to initialize Google Sign-In:", e);
     }
-  }, [googleClientId, handleCredentialResponse]);
+  }, [googleClientId]);
 
   React.useEffect(() => {
     if (!googleClientId) return;
 
     if (typeof window !== "undefined" && window.google) {
-      setGsiLoaded(true);
-      initGsi();
+      renderGoogleButton();
       return;
     }
 
     const interval = setInterval(() => {
       if (typeof window !== "undefined" && window.google) {
-        setGsiLoaded(true);
-        initGsi();
+        renderGoogleButton();
         clearInterval(interval);
       }
     }, 200);
 
     return () => clearInterval(interval);
-  }, [googleClientId, initGsi]);
-
-  React.useEffect(() => {
-    if (gsiLoaded && googleClientId) {
-      initGsi();
-    }
-  }, [gsiLoaded, googleClientId, initGsi]);
+  }, [googleClientId, renderGoogleButton]);
 
   const handleDevMockSignIn = async () => {
     setErrorMsg(null);
