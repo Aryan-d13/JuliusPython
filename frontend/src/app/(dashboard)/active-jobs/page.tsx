@@ -26,6 +26,7 @@ import {
   Smartphone,
   Check,
   FileVideo,
+  History,
 } from "lucide-react";
 import { useJobs, useJobResults } from "@/hooks/use-jobs";
 import { Job, JobStatus, RenderedClip } from "@/lib/api/types";
@@ -686,31 +687,39 @@ export default function ActiveJobsPage() {
 
   const jobs = (jobList?.items || jobList?.jobs || []) as Job[];
 
-  // Counts by category
+  // Strictly filter for ACTIVE / IN-PROGRESS / QUEUED jobs only.
+  // Completed, Failed, and Cancelled jobs belong in Job History (/history).
+  const activeJobs = React.useMemo(() => {
+    return jobs.filter((j) => !["COMPLETED", "FAILED", "CANCELLED"].includes(j.status));
+  }, [jobs]);
+
+  // Counts by active subcategory
   const countByTab = {
-    all: jobs.length,
-    processing: jobs.filter((j) => ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(j.status)).length,
-    queued: jobs.filter((j) => j.status === "PENDING").length,
-    completed: jobs.filter((j) => j.status === "COMPLETED").length,
-    failed: jobs.filter((j) => j.status === "FAILED").length,
+    all: activeJobs.length,
+    processing: activeJobs.filter((j) =>
+      ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(j.status)
+    ).length,
+    queued: activeJobs.filter((j) =>
+      ["PENDING", "QUEUED"].includes(j.status)
+    ).length,
   };
 
-  // Default to processing jobs if there are any; otherwise all
-  const [activeTab, setActiveTab] = React.useState<"all" | "processing" | "queued" | "completed" | "failed">(
-    countByTab.processing > 0 ? "processing" : "all"
-  );
+  const [activeTab, setActiveTab] = React.useState<"all" | "processing" | "queued">("all");
 
-  // Filter jobs by tab
-  const activeJobs = React.useMemo(() => {
-    return jobs.filter((j) => {
-      if (activeTab === "all") return true;
-      if (activeTab === "processing") return ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(j.status);
-      if (activeTab === "queued") return j.status === "PENDING";
-      if (activeTab === "completed") return j.status === "COMPLETED";
-      if (activeTab === "failed") return j.status === "FAILED";
-      return true;
-    });
-  }, [jobs, activeTab]);
+  // Filter jobs by active tab
+  const filteredJobs = React.useMemo(() => {
+    if (activeTab === "processing") {
+      return activeJobs.filter((j) =>
+        ["DOWNLOADING", "TRANSCRIBING", "ANALYZING", "RENDERING"].includes(j.status)
+      );
+    }
+    if (activeTab === "queued") {
+      return activeJobs.filter((j) =>
+        ["PENDING", "QUEUED"].includes(j.status)
+      );
+    }
+    return activeJobs;
+  }, [activeJobs, activeTab]);
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-16">
@@ -722,22 +731,45 @@ export default function ActiveJobsPage() {
             <span>Active <span className="text-red-500">Jobs</span></span>
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#94A3B8]">
-            Track your running jobs in real-time. See live progress for each stage from download to rendering.
+            Track your in-flight pipelines in real-time. Past runs are archived in Job History.
           </p>
         </div>
 
-        <button
-          onClick={() => refetch()}
-          disabled={isRefetching}
-          className="flex items-center gap-2 rounded-xl border border-[#212738] bg-[#0E111A] px-3.5 py-2 text-xs font-semibold text-white hover:border-red-500/40 hover:bg-[#121520] transition-colors cursor-pointer"
-        >
-          <RotateCw className={cn("h-3.5 w-3.5", isRefetching && "animate-spin text-red-400")} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/history"
+            className="flex items-center gap-1.5 rounded-xl border border-[#212738] bg-[#0E111A] px-3.5 py-2 text-xs font-semibold text-[#94A3B8] hover:text-white hover:border-red-500/40 transition-colors"
+          >
+            <History className="h-3.5 w-3.5 text-red-400" />
+            <span>Job History</span>
+          </Link>
+
+          <button
+            onClick={() => refetch()}
+            disabled={isRefetching}
+            className="flex items-center gap-2 rounded-xl border border-[#212738] bg-[#0E111A] px-3.5 py-2 text-xs font-semibold text-white hover:border-red-500/40 hover:bg-[#121520] transition-colors cursor-pointer"
+          >
+            <RotateCw className={cn("h-3.5 w-3.5", isRefetching && "animate-spin text-red-400")} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
-      {/* Status Filter Tabs */}
+      {/* Status Filter Tabs (Only Active States) */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 select-none">
+        <button
+          onClick={() => setActiveTab("all")}
+          className={cn(
+            "rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5",
+            activeTab === "all"
+              ? "border-red-500/60 bg-red-500/10 text-white shadow-sm"
+              : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
+          )}
+        >
+          <Activity className="h-3.5 w-3.5 text-red-500" />
+          <span>All Active ({countByTab.all})</span>
+        </button>
+
         <button
           onClick={() => setActiveTab("processing")}
           className={cn(
@@ -748,7 +780,7 @@ export default function ActiveJobsPage() {
           )}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          Processing ({countByTab.processing})
+          <span>Processing ({countByTab.processing})</span>
         </button>
 
         <button
@@ -761,39 +793,14 @@ export default function ActiveJobsPage() {
           )}
         >
           <Clock className="h-3.5 w-3.5" />
-          Queued ({countByTab.queued})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("completed")}
-          className={cn(
-            "rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5",
-            activeTab === "completed"
-              ? "border-red-500/60 bg-red-500/10 text-white shadow-sm"
-              : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
-          )}
-        >
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Completed ({countByTab.completed})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("all")}
-          className={cn(
-            "rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer",
-            activeTab === "all"
-              ? "border-red-500/60 bg-red-500/10 text-white shadow-sm"
-              : "border-[#1A1F2E] bg-[#0E111A] text-[#94A3B8] hover:text-white"
-          )}
-        >
-          All ({countByTab.all})
+          <span>Queued ({countByTab.queued})</span>
         </button>
       </div>
 
       {/* Jobs List */}
       <div className="space-y-4">
-        {activeJobs.length > 0 ? (
-          activeJobs.map((job, idx) => (
+        {filteredJobs.length > 0 ? (
+          filteredJobs.map((job, idx) => (
             <ActiveJobCard
               key={job.id}
               job={job}
@@ -802,26 +809,42 @@ export default function ActiveJobsPage() {
             />
           ))
         ) : (
-          <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/50 p-12 text-center space-y-3">
-            <Activity className="mx-auto h-8 w-8 text-[#64748B]" />
-            <h4 className="text-sm font-semibold text-white">
-              {activeTab === "processing"
-                ? "No jobs currently processing"
-                : activeTab === "queued"
-                ? "No jobs queued"
-                : "No active jobs"}
-            </h4>
-            <p className="text-xs text-[#94A3B8] max-w-sm mx-auto">
-              {activeTab === "processing" && countByTab.completed > 0
-                ? "All your recent videos have finished processing. You can view them in the Completed tab, Job History, or Library."
-                : "You don't have any jobs running right now. Ingest a video to start extracting viral clips."}
-            </p>
-            <Link
-              href="/create-job"
-              className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 transition-colors"
-            >
-              + Create New Job
-            </Link>
+          <div className="rounded-2xl border border-dashed border-[#1A1F2E] bg-[#0E111A]/50 p-12 text-center space-y-4">
+            <div className="h-12 w-12 rounded-2xl bg-red-500/10 text-red-400 flex items-center justify-center mx-auto">
+              <Activity className="h-6 w-6 text-red-500" />
+            </div>
+            <div>
+              <h4 className="text-base font-bold text-white">
+                {activeTab === "processing"
+                  ? "No jobs currently processing"
+                  : activeTab === "queued"
+                  ? "No jobs in queue"
+                  : "No active jobs in progress"}
+              </h4>
+              <p className="text-xs text-[#94A3B8] max-w-md mx-auto mt-1 leading-relaxed">
+                All your pipelines have finished processing. You can find all past video runs in Job History and preview or download all generated clips in your Library.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <Link
+                href="/create-job"
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-red-500 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-950/40 hover:brightness-110 transition-all cursor-pointer"
+              >
+                + Create New Job
+              </Link>
+              <Link
+                href="/history"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#212738] bg-[#0E111A] px-4 py-2.5 text-xs font-semibold text-white hover:border-red-500/40 transition-colors cursor-pointer"
+              >
+                View Job History
+              </Link>
+              <Link
+                href="/library"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#212738] bg-[#0E111A] px-4 py-2.5 text-xs font-semibold text-white hover:border-red-500/40 transition-colors cursor-pointer"
+              >
+                Browse Library
+              </Link>
+            </div>
           </div>
         )}
       </div>
