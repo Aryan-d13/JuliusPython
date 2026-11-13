@@ -36,6 +36,7 @@ import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { SafeVideoPlayer } from "@/components/ui/safe-video-player";
 import { cn, formatDuration, getJobDisplayTitle, getJobThumbnail } from "@/lib/utils";
 
 // Active Job Card with live SSE telemetry and post-render clip preview
@@ -955,7 +956,7 @@ export default function ActiveJobsPage() {
 
           <div className="flex flex-col items-center w-full">
             <div className="relative aspect-[9/16] h-[60vh] max-h-[500px] w-auto max-w-full rounded-xl overflow-hidden bg-black shadow-2xl border border-red-500/40 flex items-center justify-center">
-              <video
+              <SafeVideoPlayer
                 key={selectedClipModal.clip.clip_id}
                 src={jobsApi.getClipVideoUrl(
                   selectedClipModal.job.id,
@@ -965,7 +966,6 @@ export default function ActiveJobsPage() {
                 autoPlay
                 playsInline
                 preload="metadata"
-                crossOrigin="use-credentials"
                 className="h-full w-full object-contain"
               />
             </div>

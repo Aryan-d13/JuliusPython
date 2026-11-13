@@ -113,7 +113,10 @@ export const jobsApi = {
         ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
         : null;
     const base = `${getApiBaseUrl()}/api/v1/jobs/${jobId}/clips/${clipId}/video`;
-    return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+    const params = new URLSearchParams();
+    if (token) params.set("token", token);
+    params.set("ngrok-skip-browser-warning", "true");
+    return `${base}?${params.toString()}`;
   },
 
   getClipThumbnailUrl(jobId: string, clipId: string): string {
@@ -122,7 +125,10 @@ export const jobsApi = {
         ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
         : null;
     const base = `${getApiBaseUrl()}/api/v1/jobs/${jobId}/clips/${clipId}/thumbnail`;
-    return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+    const params = new URLSearchParams();
+    if (token) params.set("token", token);
+    params.set("ngrok-skip-browser-warning", "true");
+    return `${base}?${params.toString()}`;
   },
 };
 

@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SafeVideoPlayer } from "@/components/ui/safe-video-player";
 import { formatDuration, formatRelativeTime, getJobDisplayTitle } from "@/lib/utils";
 import { JobStatus, RenderedClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
@@ -592,14 +593,13 @@ function ProjectDetailContent() {
 
           <div className="flex flex-col items-center w-full">
             <div className="relative aspect-[9/16] h-[60vh] max-h-[500px] w-auto max-w-full rounded-xl overflow-hidden bg-black shadow-2xl border border-[#263147] flex items-center justify-center">
-              <video
+              <SafeVideoPlayer
                 key={selectedClip.clip_id}
                 src={jobsApi.getClipVideoUrl(job.id, selectedClip.clip_id)}
                 controls
                 autoPlay
                 playsInline
                 preload="metadata"
-                crossOrigin="use-credentials"
                 className="h-full w-full object-contain"
                 onError={() => setVideoLoadError(true)}
               />
