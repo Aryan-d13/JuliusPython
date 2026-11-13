@@ -24,9 +24,9 @@ function SignInContent() {
   // If already authenticated, redirect to workspace
   React.useEffect(() => {
     if (user) {
-      router.replace(redirectPath);
+      window.location.href = redirectPath;
     }
-  }, [user, redirectPath, router]);
+  }, [user, redirectPath]);
 
   const handleCredentialResponse = async (response: { credential: string }) => {
     setErrorMsg(null);
@@ -34,7 +34,7 @@ function SignInContent() {
     try {
       await signInWithGoogle(response.credential);
       toast.success("Welcome to Julius!", "Successfully signed in with Google.");
-      router.push(redirectPath);
+      window.location.href = redirectPath;
     } catch (err: unknown) {
       const error = err as Error;
       setErrorMsg(error.message || "Failed to sign in with Google.");
@@ -107,7 +107,7 @@ function SignInContent() {
     try {
       await signInWithDevMock("developer@julius.ai", "Julius Developer");
       toast.success("Signed in (Dev Mock)", "Authenticated via local development mock.");
-      router.push(redirectPath);
+      window.location.href = redirectPath;
     } catch (err: unknown) {
       const error = err as Error;
       setErrorMsg(error.message || "Dev mock sign-in failed.");

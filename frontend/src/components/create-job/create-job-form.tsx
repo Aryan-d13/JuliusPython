@@ -18,10 +18,13 @@ import {
   Loader2,
   Film,
   Clock,
+  AlertTriangle,
+  WifiOff,
 } from "lucide-react";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 import { cn, extractYouTubeId } from "@/lib/utils";
+import { useServerHealth } from "@/hooks/use-server-health";
 
 function formatDuration(seconds: number): string {
   if (seconds <= 0) return "0s";
@@ -42,6 +45,7 @@ const DURATION_PRESETS = [
 
 export function CreateJobForm() {
   const router = useRouter();
+  const { isOnline } = useServerHealth(8000);
 
   // Mode: "youtube" | "upload"
   const [inputMode, setInputMode] = React.useState<"youtube" | "upload">("youtube");
@@ -642,13 +646,31 @@ export function CreateJobForm() {
             </div>
           </div>
 
+          {/* Server Offline Warning Banner */}
+          {!isOnline && (
+            <div className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />
+              <div>
+                <p className="font-semibold text-amber-300">Server Offline</p>
+                <p className="text-amber-200/80 mt-0.5">
+                  The local Julius video engine is currently unreachable. Start the backend on your laptop to create video clipping jobs.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Big Crimson Red Submit Button */}
           <button
             type="submit"
-            disabled={isSubmitting}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 via-red-500 to-red-600 py-3.5 px-6 text-sm font-bold text-white shadow-lg shadow-red-950/40 hover:brightness-110 active:scale-[0.99] transition-all duration-150 cursor-pointer disabled:opacity-50"
+            disabled={isSubmitting || !isOnline}
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 via-red-500 to-red-600 py-3.5 px-6 text-sm font-bold text-white shadow-lg shadow-red-950/40 hover:brightness-110 active:scale-[0.99] transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isSubmitting ? (
+            {!isOnline ? (
+              <>
+                <WifiOff className="h-4 w-4" />
+                <span>Server Offline (Cannot Submit)</span>
+              </>
+            ) : isSubmitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Creating Job...</span>

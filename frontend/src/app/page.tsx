@@ -5,11 +5,6 @@ import Link from "next/link";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
 import {
-  Link2,
-  Download,
-  FileText,
-  Sparkles,
-  Scissors,
   Zap,
   Target,
   MessageSquare,
@@ -17,21 +12,24 @@ import {
   ArrowRight,
   Play,
   Check,
-  CheckCircle2,
 } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { useAuth } from "@/hooks/use-auth";
 
 export default function LandingPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, checkAuth } = useAuth();
+
+  React.useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
 
   // If already authenticated, redirect immediately to create-job
   React.useEffect(() => {
     if (user) {
-      router.replace("/create-job");
+      window.location.href = "/create-job";
     }
-  }, [user, router]);
+  }, [user]);
 
   const handleGoogleLogin = () => {
     router.push("/signin");
@@ -54,9 +52,6 @@ export default function LandingPage() {
         <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-[#94A3B8]">
           <a href="#features" className="hover:text-white transition-colors">
             Features
-          </a>
-          <a href="#how-it-works" className="hover:text-white transition-colors">
-            How It Works
           </a>
           <a href="#pricing" className="hover:text-white transition-colors">
             Pricing
@@ -243,66 +238,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* "How It Works" Section */}
-      <section id="how-it-works" className="relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 w-full border-t border-[#161A26]">
-        <div className="text-center mb-12">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-            How It <span className="text-red-500">Works</span>
-          </h2>
-          <p className="mt-2 text-xs sm:text-sm text-[#94A3B8]">
-            From raw input to ready-to-post 9:16 vertical shorts in 5 automated steps.
-          </p>
-        </div>
-
-        {/* 5-Stage Stepper Flow */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 relative">
-          {/* Step 1: Ingest */}
-          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 relative group hover:border-red-500/40 transition-all">
-            <div className="h-10 w-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center mb-3">
-              <Link2 className="h-5 w-5" />
-            </div>
-            <h4 className="text-sm font-bold text-white">Ingest</h4>
-            <p className="mt-1 text-xs text-[#94A3B8]">YouTube link or video</p>
-          </div>
-
-          {/* Step 2: Download */}
-          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 relative group hover:border-red-500/40 transition-all">
-            <div className="h-10 w-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center mb-3">
-              <Download className="h-5 w-5" />
-            </div>
-            <h4 className="text-sm font-bold text-white">Download</h4>
-            <p className="mt-1 text-xs text-[#94A3B8]">Video & audio (yt-dlp)</p>
-          </div>
-
-          {/* Step 3: Transcribe */}
-          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 relative group hover:border-red-500/40 transition-all">
-            <div className="h-10 w-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center mb-3">
-              <FileText className="h-5 w-5" />
-            </div>
-            <h4 className="text-sm font-bold text-white">Transcribe</h4>
-            <p className="mt-1 text-xs text-[#94A3B8]">Word-level timestamps</p>
-          </div>
-
-          {/* Step 4: Analyze */}
-          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 relative group hover:border-red-500/40 transition-all">
-            <div className="h-10 w-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center mb-3">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <h4 className="text-sm font-bold text-white">Analyze</h4>
-            <p className="mt-1 text-xs text-[#94A3B8]">Find best moments (LLM)</p>
-          </div>
-
-          {/* Step 5: Render */}
-          <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A] p-5 relative group hover:border-red-500/40 transition-all">
-            <div className="h-10 w-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center mb-3">
-              <Scissors className="h-5 w-5" />
-            </div>
-            <h4 className="text-sm font-bold text-white">Render</h4>
-            <p className="mt-1 text-xs text-[#94A3B8]">Viral clips with POVs & subtitles</p>
-          </div>
-        </div>
-      </section>
-
       {/* Feature Highlights Grid */}
       <section id="features" className="relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 w-full border-t border-[#161A26]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -354,7 +289,6 @@ export default function LandingPage() {
           <Logo size="sm" href="/" />
           <p>© 2026 Julius AI Video Engine. All rights reserved.</p>
           <div className="flex items-center gap-6">
-            <a href="#how-it-works" className="hover:text-white transition-colors">How It Works</a>
             <a href="#features" className="hover:text-white transition-colors">Features</a>
             <Link href="/signin" className="hover:text-white transition-colors">Sign In</Link>
           </div>

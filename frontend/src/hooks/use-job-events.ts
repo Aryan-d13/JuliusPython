@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { API_BASE_URL } from "@/lib/api/client";
+import { getApiBaseUrl } from "@/lib/api/client";
 import { Job, JobEventMessage, JobStatus } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 
@@ -112,8 +112,11 @@ export function useJobEvents({
       eventSourceRef.current = null;
     }
 
-    const token = typeof window !== "undefined" ? sessionStorage.getItem("julius_token") : null;
-    let streamUrl = `${API_BASE_URL}/api/v1/jobs/${jobId}/events`;
+    const token =
+      typeof window !== "undefined"
+        ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
+        : null;
+    let streamUrl = `${getApiBaseUrl()}/api/v1/jobs/${jobId}/events`;
     const params = new URLSearchParams();
     if (lastEventIdRef.current) {
       params.set("last_event_id", lastEventIdRef.current);

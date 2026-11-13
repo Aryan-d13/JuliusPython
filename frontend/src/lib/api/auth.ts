@@ -26,19 +26,44 @@ export interface UpdatePasswordPayload {
   new_password: string;
 }
 
+export function setClientSessionToken(token: string) {
+  if (typeof window === "undefined" || !token) return;
+  try {
+    sessionStorage.setItem("julius_token", token);
+    localStorage.setItem("julius_token", token);
+    const isHttps = window.location.protocol === "https:";
+    const secureFlag = isHttps ? "; Secure" : "";
+    document.cookie = `julius_session=${token}; path=/; max-age=604800; SameSite=Lax${secureFlag}`;
+  } catch (e) {
+    console.error("Failed to store session token:", e);
+  }
+}
+
+export function clearClientSessionToken() {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem("julius_token");
+    localStorage.removeItem("julius_token");
+    document.cookie = "julius_session=; path=/; max-age=0";
+    document.cookie = "julius_session=; path=/; max-age=0; Secure";
+  } catch (e) {
+    console.error("Failed to clear session token:", e);
+  }
+}
+
 export const authApi = {
   async googleSignIn(credential: string): Promise<AuthResponse> {
     const res = await apiClient.post<AuthResponse>("/auth/google", { credential });
-    if (typeof window !== "undefined" && res.data.token) {
-      sessionStorage.setItem("julius_token", res.data.token);
+    if (res.data.token) {
+      setClientSessionToken(res.data.token);
     }
     return res.data;
   },
 
   async devMockSignIn(email: string, full_name?: string): Promise<AuthResponse> {
     const res = await apiClient.post<AuthResponse>("/auth/dev-mock", { email, full_name });
-    if (typeof window !== "undefined" && res.data.token) {
-      sessionStorage.setItem("julius_token", res.data.token);
+    if (res.data.token) {
+      setClientSessionToken(res.data.token);
     }
     return res.data;
   },
@@ -50,8 +75,8 @@ export const authApi = {
 
   async signIn(payload: SignInPayload): Promise<AuthResponse> {
     const res = await apiClient.post<AuthResponse>("/auth/signin", payload);
-    if (typeof window !== "undefined" && res.data.token) {
-      sessionStorage.setItem("julius_token", res.data.token);
+    if (res.data.token) {
+      setClientSessionToken(res.data.token);
     }
     return res.data;
   },
@@ -60,9 +85,7 @@ export const authApi = {
     try {
       await apiClient.post("/auth/signout");
     } finally {
-      if (typeof window !== "undefined") {
-        sessionStorage.removeItem("julius_token");
-      }
+      clearClientSessionToken();
     }
   },
 

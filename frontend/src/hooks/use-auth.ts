@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { User } from "@/lib/api/types";
-import { authApi, SignInPayload, SignUpPayload } from "@/lib/api/auth";
+import { authApi, setClientSessionToken, SignInPayload, SignUpPayload } from "@/lib/api/auth";
 
 interface AuthState {
   user: User | null;
@@ -24,6 +24,12 @@ export const useAuth = create<AuthState>((set) => ({
     set({ isLoading: true });
     try {
       const user = await authApi.getMe();
+      if (typeof window !== "undefined") {
+        const token = localStorage.getItem("julius_token");
+        if (token) {
+          setClientSessionToken(token);
+        }
+      }
       set({ user, isInitialized: true });
     } catch {
       // Real unauthenticated state - no mock guest fallback

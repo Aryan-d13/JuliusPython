@@ -548,6 +548,10 @@ async def stream_clip_video(
         media_type="video/mp4",
         filename=f"{clip_id}.mp4",
         content_disposition_type="inline",
+        headers={
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "public, max-age=604800, immutable",
+        },
     )
 
 
@@ -591,4 +595,7 @@ async def stream_clip_thumbnail(
         media_type="image/webp",
         filename=f"{clip_id}.webp",
         content_disposition_type="inline",
+        headers={
+            "Cache-Control": "public, max-age=604800, immutable",
+        },
     )

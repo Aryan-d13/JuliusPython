@@ -100,7 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 1. CORS Middleware
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=active_settings.cors_origins,
+        allow_origins=[o for o in active_settings.cors_origins if o != "*"],
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|.*\.vercel\.app|.*\.trycloudflare\.com|.*\.ngrok-free\.app|.*\.ngrok\.app|.*\.ngrok\.io)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

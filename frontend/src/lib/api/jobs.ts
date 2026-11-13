@@ -1,4 +1,4 @@
-import { apiClient, API_BASE_URL } from "./client";
+import { apiClient, getApiBaseUrl } from "./client";
 import { Job, JobListResponse, JobResultsResponse, LibraryClip } from "./types";
 
 export interface SubmitJobUrlPayload {
@@ -108,14 +108,20 @@ export const jobsApi = {
   },
 
   getClipVideoUrl(jobId: string, clipId: string): string {
-    const token = typeof window !== "undefined" ? sessionStorage.getItem("julius_token") : null;
-    const base = `${API_BASE_URL}/api/v1/jobs/${jobId}/clips/${clipId}/video`;
+    const token =
+      typeof window !== "undefined"
+        ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
+        : null;
+    const base = `${getApiBaseUrl()}/api/v1/jobs/${jobId}/clips/${clipId}/video`;
     return token ? `${base}?token=${encodeURIComponent(token)}` : base;
   },
 
   getClipThumbnailUrl(jobId: string, clipId: string): string {
-    const token = typeof window !== "undefined" ? sessionStorage.getItem("julius_token") : null;
-    const base = `${API_BASE_URL}/api/v1/jobs/${jobId}/clips/${clipId}/thumbnail`;
+    const token =
+      typeof window !== "undefined"
+        ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
+        : null;
+    const base = `${getApiBaseUrl()}/api/v1/jobs/${jobId}/clips/${clipId}/thumbnail`;
     return token ? `${base}?token=${encodeURIComponent(token)}` : base;
   },
 };
