@@ -12,7 +12,6 @@ import {
   Settings,
   LogOut,
   ChevronDown,
-  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/layout/logo";
@@ -46,10 +45,6 @@ export function Sidebar({
       return true;
     }).length;
   }, [jobList]);
-
-  // Total jobs count for the Plan usage bar
-  const items = jobList?.items || jobList?.jobs || [];
-  const totalJobsCount = jobList?.total ?? items.length;
 
   const handleSignOut = async () => {
     await signOut();
@@ -170,35 +165,8 @@ export function Sidebar({
           })}
         </div>
 
-        {/* Sidebar Footer: Plan Usage & User Profile */}
-        <div className="p-4 border-t border-[#161A26] space-y-3">
-          {/* Plan Usage Card */}
-          <div className="rounded-xl border border-[#1C2130] bg-[#0E111A] p-3">
-            <div className="flex items-center justify-between text-xs mb-1.5">
-              <span className="font-semibold text-white">Plan: Free</span>
-              <span className="text-[11px] text-[#94A3B8]">
-                {Math.min(totalJobsCount, 10)} / 10 jobs used
-              </span>
-            </div>
-            {/* Progress bar */}
-            <div className="h-1.5 w-full bg-[#1A1F2E] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-red-600 to-red-500 rounded-full transition-all duration-500"
-                style={{
-                  width: `${Math.min(100, (Math.min(totalJobsCount, 10) / 10) * 100)}%`,
-                }}
-              />
-            </div>
-            {/* Upgrade Button */}
-            <button
-              onClick={() => router.push("/#pricing")}
-              className="mt-2.5 w-full flex items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 hover:text-white transition-all duration-150"
-            >
-              <Sparkles className="h-3 w-3" />
-              Upgrade
-            </button>
-          </div>
-
+        {/* Sidebar Footer: User Profile */}
+        <div className="p-4 border-t border-[#161A26]">
           {/* User Profile Card */}
           <div className="relative">
             <div

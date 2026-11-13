@@ -134,19 +134,19 @@ function ActiveJobCard({
         };
       case "TRANSCRIBING":
         return {
-          label: "Reading video",
+          label: "Reading Video",
           color: "border-red-500/40 bg-red-500/15 text-red-300",
           icon: FileText,
         };
       case "ANALYZING":
         return {
-          label: "analysing best moments",
+          label: "Analysing Best Moments",
           color: "border-purple-500/30 bg-purple-500/10 text-purple-300",
           icon: Sparkles,
         };
       case "RENDERING":
         return {
-          label: "Rendering clips",
+          label: "Rendering Clips",
           color: "border-amber-500/30 bg-amber-500/10 text-amber-300",
           icon: Scissors,
         };
@@ -478,7 +478,7 @@ function ActiveJobCard({
               </div>
             </div>
 
-            {/* 3. Reading video */}
+            {/* 3. Reading Video */}
             <div
               className={cn(
                 "flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
@@ -508,7 +508,7 @@ function ActiveJobCard({
                 <FileText className="h-4 w-4" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs font-bold text-white block">Reading video</span>
+                <span className="text-xs font-bold text-white block">Reading Video</span>
                 <span
                   className={cn(
                     "text-[10px] block font-medium",
@@ -528,7 +528,7 @@ function ActiveJobCard({
               </div>
             </div>
 
-            {/* 4. analysing best moments */}
+            {/* 4. Analysing Best Moments */}
             <div
               className={cn(
                 "flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
@@ -558,7 +558,7 @@ function ActiveJobCard({
                 <Sparkles className="h-4 w-4" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs font-bold text-white block">analysing best moments</span>
+                <span className="text-xs font-bold text-white block">Analysing Best Moments</span>
                 <span
                   className={cn(
                     "text-[10px] block font-medium",
@@ -578,7 +578,7 @@ function ActiveJobCard({
               </div>
             </div>
 
-            {/* 5. Rendering clips */}
+            {/* 5. Rendering Clips */}
             <div
               className={cn(
                 "col-span-2 sm:col-span-1 flex flex-col items-center justify-between text-center p-3.5 rounded-xl border transition-all duration-150 min-h-[115px]",
@@ -608,7 +608,7 @@ function ActiveJobCard({
                 <Scissors className="h-4 w-4" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs font-bold text-white block">Rendering clips</span>
+                <span className="text-xs font-bold text-white block">Rendering Clips</span>
                 <span
                   className={cn(
                     "text-[10px] block font-medium",
