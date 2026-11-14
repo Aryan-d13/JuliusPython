@@ -7,6 +7,11 @@ export const metadata: Metadata = {
   title: "Julius — Autonomous AI Video Automation Platform",
   description:
     "Transform long-form videos into viral, high-engagement short-form vertical clips with multilingual transcription and animated subtitles.",
+  icons: {
+    icon: "/icon-192.png",
+    shortcut: "/icon-32.png",
+    apple: "/apple-icon.png",
+  },
 };
 
 export default function RootLayout({
