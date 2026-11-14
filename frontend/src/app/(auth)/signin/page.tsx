@@ -129,14 +129,10 @@ function SignInContent() {
       />
 
       <div className="mb-6 text-center">
-        <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-xl bg-black border border-red-500/30 shadow-lg shadow-red-950/50 p-1 overflow-hidden">
-          <img
-            src="/julius-emblem-square.png"
-            alt="Julius"
-            className="h-full w-full object-contain"
-          />
+        <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-red-500/10 border border-red-500/20 text-red-400">
+          <ShieldCheck className="h-6 w-6" />
         </div>
-        <h1 className="text-xl font-black uppercase tracking-wider text-white font-sans">
+        <h1 className="text-xl font-bold tracking-tight text-white">
           Sign in to Julius
         </h1>
         <p className="mt-1.5 text-xs text-[#94A3B8] max-w-sm mx-auto leading-relaxed">

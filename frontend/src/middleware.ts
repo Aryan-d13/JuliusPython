@@ -23,6 +23,16 @@ async function verifySessionToken(token?: string | null): Promise<boolean> {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // 0. Static assets and files with extensions bypass middleware completely
+  if (
+    pathname.includes(".") ||
+    pathname.startsWith("/_next") ||
+    pathname.startsWith("/api")
+  ) {
+    return NextResponse.next();
+  }
+
   const sessionCookie = request.cookies.get("julius_session");
   const isAuthenticated = await verifySessionToken(sessionCookie?.value);
 
@@ -55,9 +65,8 @@ export const config = {
      * - api routes
      * - _next/static (static files)
      * - _next/image (image optimization files)
-     * - favicon.ico, sitemap.xml, robots.txt (metadata files)
+     * - static files with extensions (e.g. .png, .jpg, .svg, .ico, .json, etc.)
      */
-    "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
+    "/((?!api|_next/static|_next/image|.*\\.[\\w]+$).*)",
   ],
 };
-
