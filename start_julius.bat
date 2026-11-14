@@ -29,7 +29,7 @@ start "ngrok Tunnel" /min ngrok http --url=handcart-pranker-expire.ngrok-free.de
 echo ========================================================
 echo Julius engine is online with static permanent domain!
 echo Backend Static URL: https://handcart-pranker-expire.ngrok-free.dev
-echo Production Web App : https://frontend-jade-eight-97.vercel.app
+echo Production Web App : https://julius-video.vercel.app
 echo ========================================================
 
 pause
