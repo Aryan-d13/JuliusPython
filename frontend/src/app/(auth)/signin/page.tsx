@@ -37,7 +37,11 @@ function SignInContent() {
       window.location.href = redirectPath;
     } catch (err: unknown) {
       const error = err as Error;
-      setErrorMsg(error.message || "Failed to sign in with Google.");
+      if (error.message?.includes("Network Error")) {
+        setErrorMsg("Backend server is offline. Please ensure start_julius.bat is running on your machine.");
+      } else {
+        setErrorMsg(error.message || "Failed to sign in with Google.");
+      }
     } finally {
       setIsSubmitting(false);
     }
