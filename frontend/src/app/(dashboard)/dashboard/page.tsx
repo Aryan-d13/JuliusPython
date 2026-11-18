@@ -36,7 +36,7 @@ export default function DashboardOverviewPage() {
   const activeJobs = jobs.filter((j) => {
     if (["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)) return false;
     const lastTime = new Date(j.updated_at || j.created_at).getTime();
-    if (!isNaN(lastTime) && now - lastTime > 15 * 60 * 1000) return false;
+    if (!isNaN(lastTime) && now - lastTime > 120 * 60 * 1000) return false;
     return true;
   });
   const completedJobs = jobs.filter((j) => j.status === "COMPLETED");

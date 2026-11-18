@@ -767,14 +767,14 @@ export default function ActiveJobsPage() {
 
   // Strictly filter for ACTIVE / IN-PROGRESS / QUEUED jobs only.
   // Completed, Failed, and Cancelled jobs belong in Job History (/history).
-  // Also filter out any zombie jobs older than 15 minutes without active updates.
+  // Also filter out any zombie jobs older than 2 hours without active updates.
   const activeJobs = React.useMemo(() => {
     const now = Date.now();
     return jobs
       .filter((j) => {
         if (["COMPLETED", "FAILED", "CANCELLED"].includes(j.status)) return false;
         const lastTime = new Date(j.updated_at || j.created_at).getTime();
-        if (!isNaN(lastTime) && now - lastTime > 15 * 60 * 1000) {
+        if (!isNaN(lastTime) && now - lastTime > 120 * 60 * 1000) {
           return false;
         }
         return true;

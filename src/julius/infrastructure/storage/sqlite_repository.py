@@ -404,8 +404,8 @@ class SqliteJobRepository(IJobRepository):
             result = await session.execute(query)
             return int(result.scalar() or 0)
 
-    async def reconcile_stale_jobs(self, max_age_hours: float = 0.25) -> int:
-        """Marks any non-terminal jobs older than max_age_hours (default 15m) without active updates as CANCELLED."""
+    async def reconcile_stale_jobs(self, max_age_hours: float = 2.0) -> int:
+        """Marks any non-terminal jobs older than max_age_hours (default 2 hours) without active updates as CANCELLED."""
         cutoff = datetime.now(UTC) - timedelta(hours=max_age_hours)
         async with self._session_factory() as session, session.begin():
             query = (

@@ -134,6 +134,12 @@ class JobWorker:
                         renewed = await self.queue.renew_lease(lease_key, ttl_seconds=600)
                         if not renewed:
                             log.warning("lease_renewal_lost", lease_key=lease_key)
+                    try:
+                        cur_job = await self.repository.get_by_id(job_id)
+                        if cur_job and not cur_job.status.is_terminal:
+                            await self.repository.update(cur_job)
+                    except Exception:
+                        pass
                 except asyncio.CancelledError:
                     break
                 except Exception as hb_err:  # noqa: BLE001
@@ -255,6 +261,12 @@ class JobWorker:
                         renewed = await self.queue.renew_lease(lease_key, ttl_seconds=600)
                         if not renewed:
                             log.warning("lease_renewal_lost", lease_key=lease_key)
+                    try:
+                        cur_job = await self.repository.get_by_id(job_id)
+                        if cur_job and not cur_job.status.is_terminal:
+                            await self.repository.update(cur_job)
+                    except Exception:
+                        pass
                 except asyncio.CancelledError:
                     break
                 except Exception as hb_err:  # noqa: BLE001

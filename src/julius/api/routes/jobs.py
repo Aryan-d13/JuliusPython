@@ -320,10 +320,10 @@ async def list_jobs(
                     },
                 )
 
-    # Auto-reconcile abandoned jobs inactive for >15 minutes
+    # Auto-reconcile abandoned jobs inactive for >2 hours (prevents premature cancellation of long-form audio transcription)
     if hasattr(repo, "reconcile_stale_jobs"):
         try:
-            await repo.reconcile_stale_jobs(max_age_hours=0.25)
+            await repo.reconcile_stale_jobs(max_age_hours=2.0)
         except Exception:
             pass
 
