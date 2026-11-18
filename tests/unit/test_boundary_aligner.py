@@ -127,3 +127,45 @@ def test_aligner_empty_transcript_fallback():
     )
     assert aligned_start == 5.0
     assert aligned_end == 20.0
+
+
+def test_aligner_picks_closest_segment_not_first_match():
+    """Verify that _snap_end picks the CLOSEST segment end rather than the first matching segment within 2s."""
+    s0 = TranscriptSegment(
+        id=0,
+        start=10.0,
+        end=38.2,
+        text="Setup of the story.",
+        words=[WordTiming(word="Setup", start=10.0, end=10.5), WordTiming(word="story.", start=37.5, end=38.2)],
+    )
+    s1 = TranscriptSegment(
+        id=1,
+        start=38.5,
+        end=40.0,
+        text="The big punchline.",
+        words=[WordTiming(word="The", start=38.5, end=38.8), WordTiming(word="punchline.", start=39.2, end=40.0)],
+    )
+    transcript = TranscriptEntity(language="en", duration=60.0, segments=[s0, s1])
+    aligner = ClipBoundaryAligner(transcript=transcript)
+
+    # Target 39.9s is only 0.1s away from s1.end (40.0), but 1.7s away from s0.end (38.2).
+    # Previous buggy code returned 38.2 because it was the first segment <= 2.0s away.
+    # New code must return s1.end + lead_out (~40.0s).
+    _, aligned_end = aligner.align_boundaries(target_start=10.0, target_end=39.9)
+    assert aligned_end >= 39.9
+
+
+def test_aligner_silence_snapping_does_not_pull_previous_word():
+    """When target_start falls into silence between sentences, snap to upcoming sentence, not previous word."""
+    w1 = WordTiming(word="yesterday.", start=5.0, end=5.6)
+    w2 = WordTiming(word="However,", start=7.0, end=7.5)
+    seg = TranscriptSegment(
+        id=0, start=0.0, end=20.0, text="yesterday. However,", words=[w1, w2]
+    )
+    transcript = TranscriptEntity(language="en", duration=20.0, segments=[seg])
+    aligner = ClipBoundaryAligner(transcript=transcript)
+
+    # 6.0 is in the 1.4s silence between yesterday. and However,
+    # Buggy code returned 5.0 (start of yesterday). Fixed code must start at or near However (>= 6.8).
+    aligned_start, _ = aligner.align_boundaries(target_start=6.0, target_end=15.0)
+    assert aligned_start >= 6.8

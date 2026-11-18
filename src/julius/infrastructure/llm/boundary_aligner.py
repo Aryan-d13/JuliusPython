@@ -26,6 +26,8 @@ class ClipBoundaryAligner:
         min_duration: float = 20.0,
         max_duration: float = 90.0,
         snap_sentence_threshold: float = 2.0,
+        lead_in_buffer: float = 0.08,
+        lead_out_buffer: float = 0.12,
     ) -> tuple[float, float]:
         """Snaps target start and end timestamps to optimal word and sentence boundaries.
 
@@ -35,6 +37,8 @@ class ClipBoundaryAligner:
             min_duration: Target minimum clip duration in seconds.
             max_duration: Target maximum clip duration in seconds.
             snap_sentence_threshold: Seconds threshold to snap to segment start/end.
+            lead_in_buffer: Desired acoustic lead-in buffer in seconds to protect initial word plosives.
+            lead_out_buffer: Desired acoustic lead-out buffer in seconds for natural vocal decay.
 
         Returns:
             Tuple of (aligned_start, aligned_end) in seconds.
@@ -45,11 +49,15 @@ class ClipBoundaryAligner:
             clamped_end = max(clamped_start + 1.0, min(target_end, self.transcript.duration))
             return round(clamped_start, 3), round(clamped_end, 3)
 
-        # 1. Snap Start Time
-        aligned_start = self._snap_start(target_start, snap_sentence_threshold)
+        # 1. Snap Start Time with acoustic lead-in
+        aligned_start = self._snap_start(
+            target_start, snap_sentence_threshold, lead_in=lead_in_buffer
+        )
 
-        # 2. Snap End Time
-        aligned_end = self._snap_end(target_end, snap_sentence_threshold)
+        # 2. Snap End Time with acoustic lead-out
+        aligned_end = self._snap_end(
+            target_end, snap_sentence_threshold, lead_out=lead_out_buffer
+        )
 
         # 3. Boundary validation
         if aligned_start >= aligned_end:
@@ -61,49 +69,125 @@ class ClipBoundaryAligner:
 
         return round(aligned_start, 3), round(aligned_end, 3)
 
-    def _snap_start(self, target_start: float, sentence_threshold: float) -> float:
-        """Finds the best word/sentence start preceding or closest to target_start."""
+    def _snap_start(
+        self,
+        target_start: float,
+        sentence_threshold: float,
+        lead_in: float = 0.08,
+    ) -> float:
+        """Finds the best word/sentence start for target_start with acoustic lead-in."""
         target_start = max(0.0, target_start)
 
-        # First check if near any sentence/segment start
-        for seg in self._segments:
-            if abs(target_start - seg.start) <= sentence_threshold:
-                return seg.start
+        snapped_start: float | None = None
 
-        # Otherwise find word at or nearest to target_start
-        for i, word in enumerate(self._words):
-            # If target falls inside the word
-            if word.start <= target_start <= word.end:
-                return word.start
-            # If target falls in silence before this word
-            if word.start > target_start:
-                # If target was closer to previous word's start, or this word
-                if i > 0 and (target_start - self._words[i - 1].end) < (word.start - target_start):
-                    return self._words[i - 1].start
-                return word.start
+        # 1. Check if closest segment/sentence start is within sentence_threshold (true minimum distance)
+        if self._segments:
+            best_seg = min(self._segments, key=lambda seg: abs(target_start - seg.start))
+            if abs(target_start - best_seg.start) <= sentence_threshold:
+                snapped_start = best_seg.start
 
-        # If past last word, use last word's start
-        return self._words[-1].start
+        # 2. If not snapped to a segment start, snap to word boundary
+        if snapped_start is None:
+            if not self._words:
+                snapped_start = target_start
+            elif target_start <= self._words[0].start:
+                snapped_start = self._words[0].start
+            elif target_start >= self._words[-1].end:
+                snapped_start = self._words[-1].start
+            else:
+                for word in self._words:
+                    # If target falls inside the word, snap to word start
+                    if word.start <= target_start <= word.end:
+                        snapped_start = word.start
+                        break
+                    # If target falls in silence before this word, snap to this upcoming word
+                    # (Never snap backwards to previous word start which pulls in dead syllables)
+                    if word.start > target_start:
+                        snapped_start = word.start
+                        break
 
-    def _snap_end(self, target_end: float, sentence_threshold: float) -> float:
-        """Finds the best word/sentence end following or closest to target_end."""
+        if snapped_start is None:
+            snapped_start = self._words[-1].start if self._words else target_start
+
+        # 3. Apply acoustic lead-in buffer to protect word plosives and breath onset.
+        # Find preceding word end to avoid overlapping prior speech.
+        prev_word_end = 0.0
+        for w in self._words:
+            if w.end <= snapped_start:
+                if w.end > prev_word_end:
+                    prev_word_end = w.end
+            else:
+                break
+
+        gap = max(0.0, snapped_start - prev_word_end)
+        safe_lead_in = min(lead_in, gap * 0.8 if gap > 0 else 0.0)
+        buffered_start = max(0.0, snapped_start - safe_lead_in)
+
+        return buffered_start
+
+    def _snap_end(
+        self,
+        target_end: float,
+        sentence_threshold: float,
+        lead_out: float = 0.12,
+    ) -> float:
+        """Finds the best word/sentence end following or closest to target_end with acoustic decay."""
         target_end = min(self.transcript.duration, target_end)
 
-        # First check if near any sentence/segment end
-        for seg in self._segments:
-            if abs(target_end - seg.end) <= sentence_threshold:
-                return seg.end
+        snapped_end: float | None = None
 
-        # Otherwise find word at or nearest to target_end
-        for i, word in enumerate(self._words):
-            # If target falls inside the word, complete the word
-            if word.start <= target_end <= word.end:
-                return word.end
-            # If target falls in silence before this word
-            if word.start > target_end:
-                if i > 0:
-                    return self._words[i - 1].end
-                return word.end
+        # 1. Check if closest segment/sentence end is within sentence_threshold (true minimum distance)
+        if self._segments:
+            best_seg = min(self._segments, key=lambda seg: abs(target_end - seg.end))
+            if abs(target_end - best_seg.end) <= sentence_threshold:
+                snapped_end = best_seg.end
 
-        # If past all words, return last word's end
-        return self._words[-1].end
+        # 2. Check for sentence-ending punctuation near target_end (within 2.5s)
+        if snapped_end is None and self._words:
+            punct_chars = {".", "!", "?", "।"}
+            punct_words = [
+                w for w in self._words
+                if any(w.word.endswith(p) for p in punct_chars) and abs(target_end - w.end) <= 2.5
+            ]
+            if punct_words:
+                best_punct_word = min(punct_words, key=lambda w: abs(target_end - w.end))
+                snapped_end = best_punct_word.end
+
+        # 3. Otherwise find word at or nearest to target_end
+        if snapped_end is None:
+            if not self._words:
+                snapped_end = target_end
+            elif target_end <= self._words[0].start:
+                snapped_end = self._words[0].end
+            elif target_end >= self._words[-1].end:
+                snapped_end = self._words[-1].end
+            else:
+                for i, word in enumerate(self._words):
+                    # If target falls inside the word, complete the word
+                    if word.start <= target_end <= word.end:
+                        snapped_end = word.end
+                        break
+                    # If target falls in silence before this word, complete the preceding word
+                    if word.start > target_end:
+                        if i > 0:
+                            snapped_end = self._words[i - 1].end
+                        else:
+                            snapped_end = word.end
+                        break
+
+        if snapped_end is None:
+            snapped_end = self._words[-1].end if self._words else target_end
+
+        # 4. Apply acoustic lead-out buffer for natural vocal resonance and decay.
+        # Find next spoken word start after snapped_end to avoid clipping into upcoming speech.
+        next_word_start = self.transcript.duration
+        for w in self._words:
+            if w.start >= snapped_end:
+                next_word_start = w.start
+                break
+
+        gap = max(0.0, next_word_start - snapped_end)
+        safe_lead_out = min(lead_out, gap * 0.8 if gap > 0 else 0.0)
+        buffered_end = min(self.transcript.duration, snapped_end + safe_lead_out)
+
+        return buffered_end

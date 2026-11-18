@@ -35,7 +35,7 @@ import { toast } from "@/stores/use-toast";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { SafeVideoPlayer } from "@/components/ui/safe-video-player";
-import { cn, formatDuration, getJobDisplayTitle, getJobThumbnail } from "@/lib/utils";
+import { cn, formatDuration, getJobDisplayTitle, getJobThumbnail, downloadClipFile } from "@/lib/utils";
 
 // Expandable Job History Card
 function HistoryJobCard({
@@ -90,12 +90,10 @@ function HistoryJobCard({
     toast.info("Downloading clips...", `Starting batch download of ${clips.length} MP4 files`);
     try {
       for (const clip of clips) {
-        const link = document.createElement("a");
-        link.href = jobsApi.getClipVideoUrl(job.id, clip.clip_id);
-        link.download = `${clip.clip_id}.mp4`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        await downloadClipFile(
+          jobsApi.getClipVideoUrl(job.id, clip.clip_id, true),
+          `${clip.clip_id}.mp4`
+        );
         await new Promise((r) => setTimeout(r, 400));
       }
       toast.success("Download Complete", `Saved ${clips.length} clips to your device`);
@@ -341,6 +339,9 @@ export default function JobHistoryPage() {
   const [searchQuery, setSearchQuery] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("ALL");
   const [selectedClipModal, setSelectedClipModal] = React.useState<{ clip: RenderedClip; job: Job } | null>(null);
+  const [modalBlobUrl, setModalBlobUrl] = React.useState<string | null>(null);
+  const [isModalBuffering, setIsModalBuffering] = React.useState<boolean>(true);
+  const [bufferPercent, setBufferPercent] = React.useState<number>(0);
 
   const jobs = (jobList?.items || jobList?.jobs || []) as Job[];
 
@@ -435,7 +436,12 @@ export default function JobHistoryPage() {
       {selectedClipModal && (
         <Dialog
           open={Boolean(selectedClipModal)}
-          onOpenChange={() => setSelectedClipModal(null)}
+          onOpenChange={() => {
+            setSelectedClipModal(null);
+            setModalBlobUrl(null);
+            setIsModalBuffering(true);
+            setBufferPercent(0);
+          }}
         >
           <DialogHeader>
             <DialogTitle className="text-sm truncate pr-8">
@@ -456,6 +462,13 @@ export default function JobHistoryPage() {
                 playsInline
                 preload="metadata"
                 className="h-full w-full object-contain"
+                onBlobReady={(url) => {
+                  setModalBlobUrl(url);
+                  setIsModalBuffering(false);
+                  setBufferPercent(100);
+                }}
+                onLoadingChange={(loading) => setIsModalBuffering(loading)}
+                onProgress={(pct) => setBufferPercent(pct)}
               />
             </div>
 
@@ -463,18 +476,42 @@ export default function JobHistoryPage() {
               <span className="text-[#94A3B8] text-[11px] sm:text-xs truncate">
                 Format: 1080×1920 (9:16) • MP4
               </span>
-              <a
-                href={jobsApi.getClipVideoUrl(
-                  selectedClipModal.job.id,
-                  selectedClipModal.clip.clip_id
-                )}
-                download={`${selectedClipModal.clip.clip_id}.mp4`}
+              <Button
+                size="sm"
+                disabled={isModalBuffering || !modalBlobUrl}
+                onClick={() => {
+                  if (modalBlobUrl) {
+                    downloadClipFile(modalBlobUrl, `${selectedClipModal.clip.clip_id}.mp4`);
+                  }
+                }}
+                className={`relative overflow-hidden gap-1.5 shrink-0 transition-all font-semibold ${
+                  isModalBuffering || !modalBlobUrl
+                    ? "bg-[#161B26] text-[#64748B] border border-[#232B3E] cursor-not-allowed opacity-90"
+                    : "bg-red-600 hover:bg-red-500 text-white cursor-pointer shadow-lg shadow-red-950/40"
+                }`}
               >
-                <Button size="sm" className="gap-1.5 bg-red-600 hover:bg-red-500 text-white shrink-0">
-                  <Download className="h-3.5 w-3.5" />
-                  Download MP4
-                </Button>
-              </a>
+                {/* Live buffer progress bar background inside button */}
+                {isModalBuffering && bufferPercent > 0 && (
+                  <div
+                    className="absolute inset-0 bg-red-600/25 transition-all duration-150 pointer-events-none"
+                    style={{ width: `${bufferPercent}%` }}
+                  />
+                )}
+
+                {isModalBuffering || !modalBlobUrl ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-red-500 z-10" />
+                    <span className="z-10">
+                      {bufferPercent > 0 ? `Buffering ${bufferPercent}%...` : "Buffering Clip..."}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5 z-10" />
+                    <span className="z-10">Download MP4</span>
+                  </>
+                )}
+              </Button>
             </div>
           </div>
         </Dialog>

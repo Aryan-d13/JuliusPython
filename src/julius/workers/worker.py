@@ -21,6 +21,7 @@ from julius.domain.interfaces.repository import IJobRepository
 from julius.domain.models.clip import ClipCandidate
 from julius.domain.models.job import JobEntity, JobStatus
 from julius.domain.models.transcript import TranscriptEntity
+from julius.domain.services.credit_service import CreditService
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
 
 logger = get_logger(__name__)
@@ -47,6 +48,7 @@ class JobWorker:
         cleanup_scratch: bool = False,
         min_idle_recovery_seconds: int = 120,
         event_service: EventService | None = None,
+        credit_service: CreditService | None = None,
     ) -> None:
         self.worker_id = worker_id
         self.queue = queue
@@ -60,6 +62,15 @@ class JobWorker:
         self.cleanup_scratch = cleanup_scratch
         self.min_idle_recovery_seconds = min_idle_recovery_seconds
         self.event_service = event_service
+        self.credit_service = credit_service
+        if self.credit_service is None and hasattr(self.repository, "_engine") and hasattr(self.repository, "_session_factory"):
+            from julius.infrastructure.storage.sqlite_repository import SqliteBillingRepository
+
+            billing_repo = SqliteBillingRepository(
+                engine=self.repository._engine,
+                session_factory=self.repository._session_factory,
+            )
+            self.credit_service = CreditService(billing_repo=billing_repo)
 
     async def _emit_event(
         self,
@@ -296,6 +307,14 @@ class JobWorker:
                 current.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
                 await self.repository.update(current)
                 await self._emit_event(current, "CANCELLED")
+            if self.credit_service is not None:
+                try:
+                    await self.credit_service.release_all_reserved(
+                        job_id=job_id,
+                        reason="Job cancelled during worker execution",
+                    )
+                except Exception as credit_err:
+                    log.warning("failed_to_release_credits_on_cancel", error=str(credit_err), job_id=job_id)
             await self.queue.ack_stage_job(stage, msg_id)
 
         except Exception as exc:
@@ -314,6 +333,14 @@ class JobWorker:
                 )
                 await self.repository.update(current)
                 await self._emit_event(current, "FAILED", {"error": str(exc)})
+            if self.credit_service is not None:
+                try:
+                    await self.credit_service.release_all_reserved(
+                        job_id=job_id,
+                        reason=f"Job failed during stage {stage}: {exc}",
+                    )
+                except Exception as credit_err:
+                    log.warning("failed_to_release_credits_on_failure", error=str(credit_err), job_id=job_id)
 
             await self.queue.ack_stage_job(stage, msg_id)
 
@@ -669,8 +696,38 @@ class JobWorker:
                         copy_text=copy_text,
                     )
                 rendered_clip_data = render_result.model_dump(mode="json")
+
+                # If cloud object storage is enabled, upload rendered assets to S3 / Cloudflare R2
+                if getattr(self.settings, "storage_backend", "local") == "s3":
+                    try:
+                        from julius.infrastructure.storage.s3_storage import S3StorageAdapter
+                        s3 = S3StorageAdapter(self.settings)
+                        video_key = f"jobs/{job.id}/clips/{render_result.clip_id}.mp4"
+                        video_url = s3.upload_file(render_result.video_path, video_key, content_type="video/mp4")
+                        rendered_clip_data["video_url"] = video_url
+                        rendered_clip_data["s3_video_key"] = video_key
+
+                        if render_result.thumbnail_path and Path(render_result.thumbnail_path).is_file():
+                            thumb_key = f"jobs/{job.id}/clips/{render_result.clip_id}.webp"
+                            thumb_url = s3.upload_file(render_result.thumbnail_path, thumb_key, content_type="image/webp")
+                            rendered_clip_data["thumbnail_url"] = thumb_url
+                            rendered_clip_data["s3_thumbnail_key"] = thumb_key
+                    except Exception as s3_err:
+                        log.warning("s3_upload_warning", error=str(s3_err), clip_id=render_result.clip_id)
+
                 rendered_outputs.append(rendered_clip_data)
                 clip_ids.append(render_result.clip_id)
+
+                # Capture credits for the rendered clip
+                if self.credit_service is not None:
+                    try:
+                        await self.credit_service.capture_credits(
+                            job_id=job.id,
+                            clip_id=render_result.clip_id,
+                            amount=10,
+                        )
+                    except Exception as credit_err:
+                        log.warning("credit_capture_warning", error=str(credit_err), clip_id=render_result.clip_id)
 
                 progress_fraction = (idx + 1) / len(candidates)
                 job.stage_progress = round(0.75 + progress_fraction * 0.24, 2)
@@ -689,6 +746,16 @@ class JobWorker:
                     },
                 )
                 await self._emit_event(job, "STAGE_PROGRESS")
+
+        # Release any unconsumed reserved credits if fewer clips rendered than initially requested
+        if self.credit_service is not None:
+            try:
+                await self.credit_service.release_all_reserved(
+                    job_id=job.id,
+                    reason=f"Render complete: {len(rendered_outputs)} of {job.target_clip_count} clips rendered",
+                )
+            except Exception as credit_err:
+                log.warning("credit_release_warning", error=str(credit_err), job_id=job.id)
 
         job.rendered_clips = rendered_outputs
         job.clips = clip_ids
@@ -924,6 +991,25 @@ class JobWorker:
                         copy_text=copy_text,
                     )
                 rendered_clip_data = render_result.model_dump(mode="json")
+
+                # If cloud object storage is enabled, upload rendered assets to S3 / Cloudflare R2
+                if getattr(self.settings, "storage_backend", "local") == "s3":
+                    try:
+                        from julius.infrastructure.storage.s3_storage import S3StorageAdapter
+                        s3 = S3StorageAdapter(self.settings)
+                        video_key = f"jobs/{job.id}/clips/{render_result.clip_id}.mp4"
+                        video_url = s3.upload_file(render_result.video_path, video_key, content_type="video/mp4")
+                        rendered_clip_data["video_url"] = video_url
+                        rendered_clip_data["s3_video_key"] = video_key
+
+                        if render_result.thumbnail_path and Path(render_result.thumbnail_path).is_file():
+                            thumb_key = f"jobs/{job.id}/clips/{render_result.clip_id}.webp"
+                            thumb_url = s3.upload_file(render_result.thumbnail_path, thumb_key, content_type="image/webp")
+                            rendered_clip_data["thumbnail_url"] = thumb_url
+                            rendered_clip_data["s3_thumbnail_key"] = thumb_key
+                    except Exception as s3_err:
+                        log.warning("s3_upload_warning", error=str(s3_err), clip_id=render_result.clip_id)
+
                 rendered_outputs.append(rendered_clip_data)
                 clip_ids.append(render_result.clip_id)
 

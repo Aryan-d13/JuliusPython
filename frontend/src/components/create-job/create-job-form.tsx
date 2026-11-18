@@ -20,11 +20,14 @@ import {
   Clock,
   AlertTriangle,
   WifiOff,
+  Coins,
 } from "lucide-react";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 import { cn, extractYouTubeId } from "@/lib/utils";
 import { useServerHealth } from "@/hooks/use-server-health";
+import { useCreditBalance } from "@/hooks/use-credits";
+import { CreditStoreModal } from "@/components/billing/credit-store-modal";
 
 function formatDuration(seconds: number): string {
   if (seconds <= 0) return "0s";
@@ -53,13 +56,18 @@ export function CreateJobForm() {
   // Form State
   const [youtubeUrl, setYoutubeUrl] = React.useState("");
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
-  const [clipCount, setClipCount] = React.useState(5);
+  const [clipCount, setClipCount] = React.useState(3);
   const [videoLanguage, setVideoLanguage] = React.useState("en");
   const [povLanguage, setPovLanguage] = React.useState("hi");
 
   // Duration Range (0 to 60 minutes = 0 to 3600 seconds)
   const [minDuration, setMinDuration] = React.useState<number>(30);
   const [maxDuration, setMaxDuration] = React.useState<number>(60);
+
+  const { data: balance } = useCreditBalance();
+  const [storeModalOpen, setStoreModalOpen] = React.useState(false);
+  const requiredCredits = clipCount * 10;
+  const hasEnoughCredits = (balance?.available_balance ?? 0) >= requiredCredits;
 
   const handleMinDurationChange = (val: number) => {
     const clamped = Math.max(0, Math.min(3600, Math.round(val)));
@@ -115,6 +123,15 @@ export function CreateJobForm() {
 
     if (inputMode === "upload" && !selectedFile) {
       toast.error("Missing File", "Please choose or drop a video file to upload.");
+      return;
+    }
+
+    if (!hasEnoughCredits) {
+      toast.error(
+        "Insufficient Credits",
+        `Job requires ${requiredCredits} credits, but you have only ${balance?.available_balance ?? 0}. Please top up your wallet.`
+      );
+      setStoreModalOpen(true);
       return;
     }
 
@@ -659,16 +676,49 @@ export function CreateJobForm() {
             </div>
           )}
 
+          {/* Credit Estimation & Balance Guard */}
+          {!hasEnoughCredits && isOnline && (
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 flex items-center justify-between gap-3 animate-in fade-in">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-red-400 flex items-center gap-1.5">
+                  <Coins className="h-3.5 w-3.5" />
+                  <span>Insufficient Credits</span>
+                </p>
+                <p className="text-[11px] text-[#94A3B8]">
+                  This job requires <strong className="text-white">{requiredCredits} credits</strong> ({clipCount} clips × 10). You currently have <strong className="text-white">{balance?.available_balance ?? 0}</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStoreModalOpen(true)}
+                className="px-3 py-1.5 text-xs font-bold rounded-lg bg-red-600 hover:bg-red-500 text-white shadow-md shadow-red-950/40 shrink-0 cursor-pointer transition-all"
+              >
+                Buy Credits
+              </button>
+            </div>
+          )}
+
           {/* Big Crimson Red Submit Button */}
           <button
-            type="submit"
-            disabled={isSubmitting || !isOnline}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 via-red-500 to-red-600 py-3.5 px-6 text-sm font-bold text-white shadow-lg shadow-red-950/40 hover:brightness-110 active:scale-[0.99] transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            type={!hasEnoughCredits ? "button" : "submit"}
+            onClick={!hasEnoughCredits ? () => setStoreModalOpen(true) : undefined}
+            disabled={(isSubmitting || !isOnline) && hasEnoughCredits}
+            className={cn(
+              "w-full flex items-center justify-center gap-2 rounded-xl py-3.5 px-6 text-sm font-bold shadow-lg transition-all duration-150 cursor-pointer",
+              !hasEnoughCredits && isOnline
+                ? "bg-gradient-to-r from-amber-600 to-amber-700 text-white hover:brightness-110 shadow-amber-950/40"
+                : "bg-gradient-to-r from-red-600 via-red-500 to-red-600 text-white shadow-red-950/40 hover:brightness-110 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
+            )}
           >
             {!isOnline ? (
               <>
                 <WifiOff className="h-4 w-4" />
                 <span>Server Offline (Cannot Submit)</span>
+              </>
+            ) : !hasEnoughCredits ? (
+              <>
+                <Coins className="h-4 w-4" />
+                <span>Buy Credits to Submit ({requiredCredits} needed)</span>
               </>
             ) : isSubmitting ? (
               <>
@@ -678,7 +728,7 @@ export function CreateJobForm() {
             ) : (
               <>
                 <Sparkles className="h-4 w-4 fill-current" />
-                <span>Create Job</span>
+                <span>Create Job ({requiredCredits} credits)</span>
               </>
             )}
           </button>
@@ -739,6 +789,15 @@ export function CreateJobForm() {
                 </span>
                 <span className="font-semibold text-white">
                   {getPovLanguageLabel(povLanguage)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between pt-1.5 border-t border-[#1E2436]/60">
+                <span className="text-[#64748B] flex items-center gap-1.5 font-semibold">
+                  <Coins className="h-3 w-3 text-amber-400" /> Credit Cost
+                </span>
+                <span className="font-bold text-amber-400 font-mono">
+                  {requiredCredits} credits ({clipCount} × 10)
                 </span>
               </div>
             </div>
@@ -805,6 +864,11 @@ export function CreateJobForm() {
           </div>
         </div>
       </div>
+
+      <CreditStoreModal
+        open={storeModalOpen}
+        onOpenChange={setStoreModalOpen}
+      />
     </div>
   );
 }

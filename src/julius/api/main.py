@@ -14,11 +14,14 @@ from fastapi.responses import JSONResponse
 from julius import __version__
 from julius.api.middleware import RateLimiterMiddleware, RequestLoggingMiddleware
 from julius.api.routes import (
+    admin_credits_router,
     auth_router,
+    credits_router,
     events_router,
     health_router,
     jobs_router,
     metrics_router,
+    payments_router,
 )
 from julius.config.settings import Settings, get_settings
 from julius.core.logging import get_logger
@@ -80,6 +83,8 @@ async def lifespan(app: FastAPI):
     if created_repo and deps._repository is not None:
         await deps._repository.close()
         deps._repository = None
+        deps._billing_repository = None
+        deps._credit_service = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -105,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Content-Length", "Accept-Ranges", "Content-Disposition", "Content-Range"],
     )
 
     # 2. Rate Limiter Middleware
@@ -151,6 +157,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 5. Include Versioned v1 Routers
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(jobs_router, prefix="/api/v1")
+    app.include_router(credits_router, prefix="/api/v1")
+    app.include_router(payments_router, prefix="/api/v1")
+    app.include_router(admin_credits_router, prefix="/api/v1")
     app.include_router(events_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(metrics_router, prefix="/api/v1")

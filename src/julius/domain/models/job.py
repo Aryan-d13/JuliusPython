@@ -87,7 +87,7 @@ class JobEntity(BaseModel):
 
     id: str = Field(..., description="Unique job identifier")
     user_id: str = Field(
-        ..., description="Owner user ID for strict multi-tenant isolation"
+        default="default-user", description="Owner user ID for strict multi-tenant isolation"
     )
     source_url: str | None = Field(
         default=None, description="Remote source URL if ingested via network"
@@ -99,7 +99,7 @@ class JobEntity(BaseModel):
         default="auto", description="Spoken language code for transcription (e.g. en, hi, auto)"
     )
     target_clip_count: int = Field(
-        default=5, ge=1, le=10, description="Target number of clips to generate"
+        default=3, ge=1, le=10, description="Target number of clips to generate"
     )
     min_clip_duration: float = Field(
         default=30.0, ge=0.0, le=3600.0, description="Minimum clip duration in seconds"

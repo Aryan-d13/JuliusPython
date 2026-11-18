@@ -1,12 +1,16 @@
 """Unit and Integration Tests for Julius Authentication Endpoints and Multi-Tenancy Scoping."""
 
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from julius.api.dependencies import reset_app_dependencies, set_app_dependencies
+from julius.api.dependencies import (
+    get_credit_service,
+    reset_app_dependencies,
+    set_app_dependencies,
+)
 from julius.api.main import create_app
 from julius.config.settings import Settings
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
@@ -36,6 +40,11 @@ async def auth_test_client(tmp_path: Path):
     queue = RedisTaskQueue(stream_key=f"test:stream:{tmp_path.name}")
     await repo.init_db()
     set_app_dependencies(repo=repo, queue=queue, user_repo=user_repo)
+    mock_credit = AsyncMock()
+    mock_credit.reserve_credits.return_value = None
+    mock_credit.release_all_reserved.return_value = None
+    mock_credit.capture_credits.return_value = None
+    app.dependency_overrides[get_credit_service] = lambda: mock_credit
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -102,6 +111,11 @@ async def test_dev_mock_auth_disabled_in_production(tmp_path: Path):
     queue = RedisTaskQueue(stream_key="test:prod:stream")
     await repo.init_db()
     set_app_dependencies(repo=repo, queue=queue, user_repo=user_repo)
+    mock_credit = AsyncMock()
+    mock_credit.reserve_credits.return_value = None
+    mock_credit.release_all_reserved.return_value = None
+    mock_credit.capture_credits.return_value = None
+    app.dependency_overrides[get_credit_service] = lambda: mock_credit
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

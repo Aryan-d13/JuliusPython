@@ -12,12 +12,15 @@ import {
   Settings,
   LogOut,
   ChevronDown,
+  Coins,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/layout/logo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useJobs } from "@/hooks/use-jobs";
+import { useCreditBalance } from "@/hooks/use-credits";
+import { CreditStoreModal } from "@/components/billing/credit-store-modal";
 
 export function Sidebar({
   isOpen,
@@ -31,8 +34,10 @@ export function Sidebar({
   const queryClient = useQueryClient();
   const { user, signOut } = useAuth();
   const { data: jobList } = useJobs({ limit: 50 });
+  const { data: creditBalance } = useCreditBalance();
 
   const [userMenuOpen, setUserMenuOpen] = React.useState(false);
+  const [storeModalOpen, setStoreModalOpen] = React.useState(false);
 
   // Compute live active jobs count for the badge (excluding terminal and stale abandoned jobs)
   const activeJobsCount = React.useMemo(() => {
@@ -165,6 +170,29 @@ export function Sidebar({
           })}
         </div>
 
+        {/* Credit Balance Card */}
+        <div className="px-4 pb-2">
+          <div className="flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-[#141824] to-[#10131E] border border-[#232A3E]">
+            <div className="flex items-center gap-2">
+              <div className="h-7 w-7 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+                <Coins className="h-3.5 w-3.5" />
+              </div>
+              <div>
+                <p className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider leading-none">Credits</p>
+                <p className="text-xs font-extrabold text-white leading-tight mt-0.5">
+                  {creditBalance?.available_balance ?? 0}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setStoreModalOpen(true)}
+              className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-red-600 hover:bg-red-500 text-white transition-colors cursor-pointer shadow-sm"
+            >
+              + Buy
+            </button>
+          </div>
+        </div>
+
         {/* Sidebar Footer: User Profile */}
         <div className="p-4 border-t border-[#161A26]">
           {/* User Profile Card */}
@@ -229,6 +257,11 @@ export function Sidebar({
           </div>
         </div>
       </aside>
+
+      <CreditStoreModal
+        open={storeModalOpen}
+        onOpenChange={setStoreModalOpen}
+      />
     </>
   );
 }

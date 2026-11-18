@@ -109,8 +109,9 @@ Reject the clip if:
 
 Hard constraints:
 - end_time > start_time
-- Duration must satisfy:
-{min_duration} ≤ (end_time - start_time) ≤ {max_duration}
+- Duration guideline:
+  Aim for {min_duration} to {max_duration} seconds.
+  CRITICAL: ALWAYS complete the entire concluding sentence or punchline. NEVER cut off mid-sentence just to stay within {max_duration} seconds.
 
 Mental check:
 “If this clip is played alone, does it feel perfectly cut?”
@@ -179,5 +180,5 @@ Spoken language: {language_hint}
 Remember:
 - Return up to {max_clips} clips.
 - Generate both "pov_en" (5-6 words, max 7) and "pov_hi" (in Devanagari script, 5-6 words, max 7) for every clip.
-- Ensure end_time > start_time and boundaries end on complete thoughts.
+- Ensure end_time > start_time and boundaries end on complete thoughts. Always include the full sentence and never truncate mid-thought.
 """

@@ -27,7 +27,7 @@ import { Progress } from "@/components/ui/progress";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SafeVideoPlayer } from "@/components/ui/safe-video-player";
-import { formatDuration, formatRelativeTime, getJobDisplayTitle } from "@/lib/utils";
+import { formatDuration, formatRelativeTime, getJobDisplayTitle, downloadClipFile } from "@/lib/utils";
 import { JobStatus, RenderedClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
@@ -121,6 +121,9 @@ function ProjectDetailContent() {
 
   // Modal Video Player State
   const [selectedClip, setSelectedClip] = React.useState<RenderedClip | null>(null);
+  const [modalBlobUrl, setModalBlobUrl] = React.useState<string | null>(null);
+  const [isModalBuffering, setIsModalBuffering] = React.useState<boolean>(true);
+  const [bufferPercent, setBufferPercent] = React.useState<number>(0);
   const [videoLoadError, setVideoLoadError] = React.useState(false);
   const [copiedId, setCopiedId] = React.useState(false);
   const [copiedHook, setCopiedHook] = React.useState<string | null>(null);
@@ -520,16 +523,14 @@ function ProjectDetailContent() {
                         <Play className="h-3.5 w-3.5" />
                         Preview
                       </Button>
-                      <a
-                        href={videoUrl}
-                        download={`${clip.clip_id}.mp4`}
-                        className="inline-flex"
+                      <Button
+                        size="sm"
+                        onClick={() => downloadClipFile(videoUrl, `${clip.clip_id}.mp4`)}
+                        className="gap-1.5 text-xs bg-red-600 hover:bg-red-500 text-white cursor-pointer"
                       >
-                        <Button size="sm" className="gap-1.5 text-xs">
-                          <Download className="h-3.5 w-3.5" />
-                          MP4
-                        </Button>
-                      </a>
+                        <Download className="h-3.5 w-3.5" />
+                        MP4
+                      </Button>
                     </div>
                   </div>
                 </div>
@@ -583,6 +584,9 @@ function ProjectDetailContent() {
           onOpenChange={() => {
             setSelectedClip(null);
             setVideoLoadError(false);
+            setModalBlobUrl(null);
+            setIsModalBuffering(true);
+            setBufferPercent(0);
           }}
         >
           <DialogHeader>
@@ -601,7 +605,18 @@ function ProjectDetailContent() {
                 playsInline
                 preload="metadata"
                 className="h-full w-full object-contain"
-                onError={() => setVideoLoadError(true)}
+                onBlobReady={(url) => {
+                  setModalBlobUrl(url);
+                  setIsModalBuffering(false);
+                  setBufferPercent(100);
+                  setVideoLoadError(false);
+                }}
+                onLoadingChange={(loading) => setIsModalBuffering(loading)}
+                onProgress={(pct) => setBufferPercent(pct)}
+                onError={() => {
+                  setVideoLoadError(true);
+                  setIsModalBuffering(false);
+                }}
               />
             </div>
 
@@ -615,15 +630,41 @@ function ProjectDetailContent() {
               <span className="text-[#94A3B8] text-[11px] sm:text-xs truncate">
                 Format: 1080×1920 (9:16) • H.264 / AAC
               </span>
-              <a
-                href={jobsApi.getClipVideoUrl(job.id, selectedClip.clip_id)}
-                download={`${selectedClip.clip_id}.mp4`}
+              <Button
+                size="sm"
+                disabled={isModalBuffering && !videoLoadError}
+                onClick={() => {
+                  const targetUrl = modalBlobUrl || jobsApi.getClipVideoUrl(job.id, selectedClip.clip_id, true);
+                  downloadClipFile(targetUrl, `${selectedClip.clip_id}.mp4`);
+                }}
+                className={`relative overflow-hidden gap-1.5 shrink-0 transition-all font-semibold ${
+                  isModalBuffering && !videoLoadError
+                    ? "bg-[#161B26] text-[#64748B] border border-[#232B3E] cursor-not-allowed opacity-90"
+                    : "bg-red-600 hover:bg-red-500 text-white cursor-pointer shadow-lg shadow-red-950/40"
+                }`}
               >
-                <Button size="sm" className="gap-1.5 shrink-0">
-                  <Download className="h-3.5 w-3.5" />
-                  Download MP4
-                </Button>
-              </a>
+                {/* Live buffer progress bar background inside button */}
+                {isModalBuffering && !videoLoadError && bufferPercent > 0 && (
+                  <div
+                    className="absolute inset-0 bg-red-600/25 transition-all duration-150 pointer-events-none"
+                    style={{ width: `${bufferPercent}%` }}
+                  />
+                )}
+
+                {isModalBuffering && !videoLoadError ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-red-500 z-10" />
+                    <span className="z-10">
+                      {bufferPercent > 0 ? `Buffering ${bufferPercent}%...` : "Buffering Clip..."}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5 z-10" />
+                    <span className="z-10">Download MP4</span>
+                  </>
+                )}
+              </Button>
             </div>
           </div>
         </Dialog>

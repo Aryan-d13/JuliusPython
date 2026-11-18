@@ -107,7 +107,7 @@ export const jobsApi = {
     return res.data;
   },
 
-  getClipVideoUrl(jobId: string, clipId: string): string {
+  getClipVideoUrl(jobId: string, clipId: string, download: boolean = false): string {
     const token =
       typeof window !== "undefined"
         ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
@@ -115,6 +115,7 @@ export const jobsApi = {
     const base = `${getApiBaseUrl()}/api/v1/jobs/${jobId}/clips/${clipId}/video`;
     const params = new URLSearchParams();
     if (token) params.set("token", token);
+    if (download) params.set("download", "true");
     params.set("ngrok-skip-browser-warning", "true");
     return `${base}?${params.toString()}`;
   },

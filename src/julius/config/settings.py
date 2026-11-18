@@ -109,6 +109,54 @@ class Settings(BaseSettings):
         description="Redis broker connection URI for tasks and leases",
     )
 
+    # Payment Gateway Configuration (Razorpay - Domestic Indian INR & UPI)
+    payment_provider_default: Literal["razorpay", "mock"] = Field(
+        default="razorpay",
+        validation_alias=AliasChoices("julius_payment_provider_default", "payment_provider_default"),
+        description="Default payment provider (razorpay or mock)",
+    )
+    paddle_vendor_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_paddle_vendor_id", "paddle_vendor_id"),
+        description="Paddle Merchant/Vendor ID",
+    )
+    paddle_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_paddle_api_key", "paddle_api_key"),
+        description="Paddle API secret key",
+    )
+    paddle_webhook_secret_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_paddle_webhook_secret_key", "paddle_webhook_secret_key"),
+        description="Paddle webhook HMAC verification secret key",
+    )
+    paddle_sandbox: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("julius_paddle_sandbox", "paddle_sandbox"),
+        description="Whether to use Paddle Sandbox environment",
+    )
+    razorpay_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_razorpay_key_id", "razorpay_key_id"),
+        description="Razorpay Key ID",
+    )
+    razorpay_key_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_razorpay_key_secret", "razorpay_key_secret"),
+        description="Razorpay Key Secret",
+    )
+    razorpay_webhook_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_razorpay_webhook_secret", "razorpay_webhook_secret"),
+        description="Razorpay webhook HMAC verification secret",
+    )
+    welcome_credits: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("julius_welcome_credits", "welcome_credits"),
+        description="Initial free promotional credits awarded to all users on signup",
+    )
+
     # Storage Abstraction
     storage_backend: Literal["local", "s3"] = Field(
         default="local", description="Durable asset storage backend"
@@ -116,6 +164,36 @@ class Settings(BaseSettings):
     storage_local_dir: Path = Field(
         default=Path("./data/storage"),
         description="Local directory for long-term media storage when storage_backend=local",
+    )
+    s3_endpoint_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_s3_endpoint_url", "s3_endpoint_url"),
+        description="S3 / Cloudflare R2 endpoint URL (e.g. https://<account_id>.r2.cloudflarestorage.com)",
+    )
+    s3_access_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_s3_access_key_id", "s3_access_key_id"),
+        description="S3 / Cloudflare R2 Access Key ID",
+    )
+    s3_secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_s3_secret_access_key", "s3_secret_access_key"),
+        description="S3 / Cloudflare R2 Secret Access Key",
+    )
+    s3_bucket_name: str = Field(
+        default="julius-media",
+        validation_alias=AliasChoices("julius_s3_bucket_name", "s3_bucket_name"),
+        description="Target S3 / Cloudflare R2 bucket name",
+    )
+    s3_public_cdn_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("julius_s3_public_cdn_url", "s3_public_cdn_url"),
+        description="Public CDN base URL for fast media streaming (e.g. https://cdn.yourdomain.com)",
+    )
+    s3_region_name: str = Field(
+        default="auto",
+        validation_alias=AliasChoices("julius_s3_region_name", "s3_region_name"),
+        description="S3 region name ('auto' for Cloudflare R2, 'us-east-1' for AWS S3)",
     )
     temp_dir: Path = Field(
         default=Path("./temp"),

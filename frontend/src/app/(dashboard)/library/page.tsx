@@ -29,7 +29,7 @@ import { LibraryClip } from "@/lib/api/types";
 import { jobsApi } from "@/lib/api/jobs";
 import { toast } from "@/stores/use-toast";
 import { SafeVideoPlayer } from "@/components/ui/safe-video-player";
-import { cn, formatDuration } from "@/lib/utils";
+import { cn, formatDuration, downloadClipFile } from "@/lib/utils";
 
 export default function LibraryPage() {
   const { data: clips = [], isLoading, refetch } = useQuery({
@@ -45,6 +45,9 @@ export default function LibraryPage() {
   // Selection state
   const [selectedClipId, setSelectedClipId] = React.useState<string | null>(null);
   const [checkedClipIds, setCheckedClipIds] = React.useState<string[]>([]);
+  const [detailBlobUrl, setDetailBlobUrl] = React.useState<string | null>(null);
+  const [isDetailBuffering, setIsDetailBuffering] = React.useState<boolean>(true);
+  const [detailBufferPercent, setDetailBufferPercent] = React.useState<number>(0);
 
   // Automatically select the first clip once data loads
   React.useEffect(() => {
@@ -123,12 +126,8 @@ export default function LibraryPage() {
 
   const handleDownloadActive = () => {
     if (!activeDetail) return;
-    const link = document.createElement("a");
-    link.href = jobsApi.getClipVideoUrl(activeDetail.job_id, activeDetail.clip_id);
-    link.download = `${activeDetail.clip_id}.mp4`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const targetUrl = detailBlobUrl || jobsApi.getClipVideoUrl(activeDetail.job_id, activeDetail.clip_id, true);
+    downloadClipFile(targetUrl, `${activeDetail.clip_id}.mp4`);
     toast.success("Download Started", activeDetail.hook || "MP4 video clip");
   };
 
@@ -138,12 +137,10 @@ export default function LibraryPage() {
     for (const clipId of checkedClipIds) {
       const clipItem = clips.find((c) => c.clip_id === clipId);
       if (!clipItem) continue;
-      const link = document.createElement("a");
-      link.href = jobsApi.getClipVideoUrl(clipItem.job_id, clipItem.clip_id);
-      link.download = `${clipItem.clip_id}.mp4`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      await downloadClipFile(
+        jobsApi.getClipVideoUrl(clipItem.job_id, clipItem.clip_id, true),
+        `${clipItem.clip_id}.mp4`
+      );
       await new Promise((r) => setTimeout(r, 400));
     }
     toast.success("Done", `Saved ${checkedClipIds.length} clips to your device.`);
@@ -379,6 +376,13 @@ export default function LibraryPage() {
                   playsInline
                   preload="metadata"
                   className="h-full w-full object-contain"
+                  onBlobReady={(url) => {
+                    setDetailBlobUrl(url);
+                    setIsDetailBuffering(false);
+                    setDetailBufferPercent(100);
+                  }}
+                  onLoadingChange={(loading) => setIsDetailBuffering(loading)}
+                  onProgress={(pct) => setDetailBufferPercent(pct)}
                 />
               </div>
 
@@ -462,11 +466,35 @@ export default function LibraryPage() {
               <div className="space-y-2 pt-2">
                 <div className="grid grid-cols-2 gap-2">
                   <button
+                    disabled={isDetailBuffering && !detailBlobUrl}
                     onClick={handleDownloadActive}
-                    className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 to-red-500 py-2.5 text-xs font-bold text-white shadow-md shadow-red-950/40 hover:brightness-110 transition-all cursor-pointer"
+                    className={`relative overflow-hidden flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-all ${
+                      isDetailBuffering && !detailBlobUrl
+                        ? "bg-[#161B26] text-[#64748B] border border-[#232B3E] cursor-not-allowed opacity-90"
+                        : "bg-gradient-to-r from-red-600 to-red-500 text-white shadow-md shadow-red-950/40 hover:brightness-110 cursor-pointer"
+                    }`}
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Download MP4</span>
+                    {/* Live buffer progress bar background inside button */}
+                    {isDetailBuffering && detailBufferPercent > 0 && (
+                      <div
+                        className="absolute inset-0 bg-red-600/25 transition-all duration-150 pointer-events-none"
+                        style={{ width: `${detailBufferPercent}%` }}
+                      />
+                    )}
+
+                    {isDetailBuffering && !detailBlobUrl ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-red-500 z-10" />
+                        <span className="z-10">
+                          {detailBufferPercent > 0 ? `Buffering ${detailBufferPercent}%...` : "Buffering Clip..."}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-3.5 w-3.5 z-10" />
+                        <span className="z-10">Download MP4</span>
+                      </>
+                    )}
                   </button>
 
                   <button

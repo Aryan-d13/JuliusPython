@@ -101,3 +101,51 @@ export function formatRelativeTime(dateInput: string | Date | null | undefined):
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+
+export async function downloadClipFile(urlOrBlob: string, filename: string): Promise<void> {
+  if (urlOrBlob.startsWith("blob:") || urlOrBlob.startsWith("data:")) {
+    const link = document.createElement("a");
+    link.href = urlOrBlob;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return;
+  }
+
+  try {
+    const headers: HeadersInit = {
+      "ngrok-skip-browser-warning": "true",
+    };
+    try {
+      const token =
+        typeof window !== "undefined"
+          ? sessionStorage.getItem("julius_token") || localStorage.getItem("julius_token")
+          : null;
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+    } catch {}
+
+    const res = await fetch(urlOrBlob, { method: "GET", headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+  } catch {
+    const downloadUrl = urlOrBlob.includes("?")
+      ? `${urlOrBlob}&download=true`
+      : `${urlOrBlob}?download=true`;
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+}

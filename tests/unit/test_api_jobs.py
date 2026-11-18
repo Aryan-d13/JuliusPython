@@ -1,8 +1,10 @@
 """Unit tests for Job Management REST endpoints."""
 
+from unittest.mock import AsyncMock
+
 from fastapi.testclient import TestClient
 
-from julius.api.dependencies import get_current_user, set_app_dependencies
+from julius.api.dependencies import get_credit_service, get_current_user, set_app_dependencies
 from julius.api.main import create_app
 from julius.config.settings import Settings
 from julius.domain.models.clip import ClipCandidate
@@ -30,6 +32,11 @@ def setup_test_app(tmp_path):
     queue = RedisTaskQueue(stream_key=f"test:stream:jobs:{tmp_path.name}")
     set_app_dependencies(repo=repo, queue=queue)
     app.dependency_overrides[get_current_user] = lambda: TEST_USER
+    mock_credit = AsyncMock()
+    mock_credit.reserve_credits.return_value = None
+    mock_credit.release_all_reserved.return_value = None
+    mock_credit.capture_credits.return_value = None
+    app.dependency_overrides[get_credit_service] = lambda: mock_credit
     return app, repo, queue
 
 

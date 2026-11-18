@@ -101,32 +101,33 @@ JULIUS_HARDWARE_ACCEL=true
 > [!NOTE]
 > If you do not provide a Gemini or OpenAI API key, set `JULIUS_LLM_PROVIDER=heuristic`. The system falls back to a deterministic, offline speech-density analysis engine.
 
-### 3. One-Click Full-Stack Launch (Windows)
+### 3. One-Click Launch Options (Windows)
 
-To start Redis, FastAPI, Background Workers, and the Next.js Frontend in one go:
-
+#### Option A: 100% Local Full-Stack (Local Frontend + Backend + Worker)
+To run everything locally without external tunnels or Vercel:
 ```cmd
-# Double-click or run from command prompt:
-start_julius.bat
+start_julius_local.bat
 ```
+*(or via PowerShell: `.\start_julius.ps1`)*
 
-Or via PowerShell:
-
-```powershell
-.\start_julius.ps1
-```
-
-This single command starts:
+This starts:
 1. **Redis Task Broker** on `localhost:6379`.
 2. **FastAPI REST & SSE Server** on `http://localhost:8000`.
 3. **Background Worker Pool** (NVENC GPU rendering + Whisper Turbo).
-4. **Next.js SaaS Dashboard** on `http://localhost:3000`.
+4. **Next.js Local Frontend** on `http://localhost:3000`.
 5. Automatically opens your browser to `http://localhost:3000`.
 
-To stop all services in one go:
+#### Option B: Production Vercel Tunnel Mode (Backend + Worker + ngrok)
+To power the live web app hosted at [julius-video.vercel.app](https://julius-video.vercel.app):
 ```cmd
-stop_julius.bat
+start_julius_vercel_tunnel.bat
 ```
+This runs the local API and Worker Pool and opens the permanent ngrok tunnel to `https://handcart-pranker-expire.ngrok-free.dev`.
+
+#### Stopping Services
+- **Stop local services only:** `stop_julius_local.bat`
+- **Stop Vercel tunnel only:** `stop_julius_vercel_tunnel.bat`
+- **Universal stop (closes everything):** `stop_julius.bat`
 
 ---
 

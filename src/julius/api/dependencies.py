@@ -9,11 +9,14 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from julius.config.settings import Settings, get_settings
 from julius.core.logging import get_logger
 from julius.core.security import decode_access_token
+from julius.domain.interfaces.billing_repository import IBillingRepository
 from julius.domain.interfaces.queue import ITaskQueue
 from julius.domain.interfaces.repository import IJobRepository, IUserRepository
 from julius.domain.models.user import UserEntity
+from julius.domain.services.credit_service import CreditService
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
 from julius.infrastructure.storage.sqlite_repository import (
+    SqliteBillingRepository,
     SqliteJobRepository,
     SqliteUserRepository,
 )
@@ -24,15 +27,18 @@ logger = get_logger("julius.api.auth")
 _repository: SqliteJobRepository | None = None
 _queue: RedisTaskQueue | None = None
 _user_repository: SqliteUserRepository | None = None
+_billing_repository: IBillingRepository | None = None
+_credit_service: CreditService | None = None
 
 
 def set_app_dependencies(
     repo: SqliteJobRepository,
     queue: RedisTaskQueue,
     user_repo: SqliteUserRepository | None = None,
+    billing_repo: IBillingRepository | None = None,
 ) -> None:
     """Configures global application dependency singletons."""
-    global _repository, _queue, _user_repository
+    global _repository, _queue, _user_repository, _billing_repository, _credit_service
     _repository = repo
     _queue = queue
     if user_repo is not None:
@@ -43,13 +49,24 @@ def set_app_dependencies(
             session_factory=repo._session_factory,
         )
 
+    if billing_repo is not None:
+        _billing_repository = billing_repo
+    elif repo is not None:
+        _billing_repository = SqliteBillingRepository(
+            engine=repo._engine,
+            session_factory=repo._session_factory,
+        )
+    _credit_service = CreditService(billing_repo=_billing_repository)
+
 
 def reset_app_dependencies() -> None:
     """Resets global dependency singletons (useful for test isolation)."""
-    global _repository, _queue, _user_repository
+    global _repository, _queue, _user_repository, _billing_repository, _credit_service
     _repository = None
     _queue = None
     _user_repository = None
+    _billing_repository = None
+    _credit_service = None
     try:
         from julius.api.routes.events import reset_event_service
 
@@ -96,6 +113,31 @@ def get_queue() -> ITaskQueue:
         settings = get_settings()
         _queue = RedisTaskQueue(redis_url=settings.redis_url)
     return _queue
+
+
+def get_billing_repository() -> IBillingRepository:
+    """Dependency provider for the durable Billing & Credit Repository."""
+    global _billing_repository, _repository
+    if _billing_repository is None:
+        settings = get_settings()
+        if _repository is not None:
+            _billing_repository = SqliteBillingRepository(
+                engine=_repository._engine,
+                session_factory=_repository._session_factory,
+            )
+        else:
+            _billing_repository = SqliteBillingRepository(db_url=settings.database_url)
+    return _billing_repository
+
+
+def get_credit_service(
+    billing_repo: Annotated[IBillingRepository, Depends(get_billing_repository)],
+) -> CreditService:
+    """Dependency provider for the Credit Accounting Domain Service."""
+    global _credit_service
+    if _credit_service is None or _credit_service.repo != billing_repo:
+        _credit_service = CreditService(billing_repo=billing_repo)
+    return _credit_service
 
 
 async def get_current_user_optional(

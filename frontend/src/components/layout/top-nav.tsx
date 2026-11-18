@@ -170,7 +170,7 @@ export function TopNav({ onMenuToggle }: { onMenuToggle: () => void }) {
                   className="w-full rounded-xl border border-[#23293D] bg-[#07080B] px-3.5 py-2.5 text-xs text-white placeholder-[#64748B] focus:border-red-500 focus:outline-none transition-colors"
                 />
                 <p className="mt-1.5 text-[10px] text-[#64748B] leading-relaxed">
-                  When you run <code className="text-red-400 bg-red-500/10 px-1 py-0.5 rounded">start_julius.bat</code>, paste the active Cloudflare Tunnel URL here if it changed.
+                  When you run <code className="text-red-400 bg-red-500/10 px-1 py-0.5 rounded">start_julius_vercel_tunnel.bat</code>, paste the active Tunnel URL here if it changed.
                 </p>
               </div>
 

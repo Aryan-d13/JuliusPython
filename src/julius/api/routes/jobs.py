@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 
 from julius.api.dependencies import (
+    get_credit_service,
     get_current_user,
     get_queue,
     get_repository,
@@ -38,6 +39,7 @@ from julius.domain.interfaces.queue import ITaskQueue
 from julius.domain.interfaces.repository import IJobRepository
 from julius.domain.models.job import JobEntity, JobStatus
 from julius.domain.models.user import UserEntity
+from julius.domain.services.credit_service import CreditService, InsufficientCreditsError
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
@@ -70,6 +72,7 @@ async def submit_job(
     _auth: Annotated[bool, Depends(verify_api_key)],
     event_service: Annotated[EventService, Depends(get_event_service)],
     current_user: Annotated[UserEntity, Depends(get_current_user)],
+    credit_service: Annotated[CreditService, Depends(get_credit_service)],
 ) -> JobResponse:
     """Submits a new video processing job from a remote URL or direct file upload."""
     content_type = request.headers.get("content-type", "").lower()
@@ -158,13 +161,37 @@ async def submit_job(
             current_stage="Waiting for available worker...",
         )
 
-    # Persist and enqueue
-    created_job = await repo.create(job)
-    if hasattr(queue, "enqueue_stage_job"):
-        target_stage = "transcribe" if job.local_source_path else "download"
-        await queue.enqueue_stage_job(target_stage, job_id=created_job.id, priority=priority)
-    else:
-        await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    # Phase 1: Two-Phase Credit Reservation (10 credits per target clip)
+    try:
+        await credit_service.reserve_credits(
+            user_id=owner_id,
+            job_id=job.id,
+            target_clip_count=job.target_clip_count,
+        )
+    except InsufficientCreditsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail={
+                "error": {
+                    "code": "INSUFFICIENT_CREDITS",
+                    "message": str(exc),
+                    "required": exc.required,
+                    "available": exc.available,
+                }
+            },
+        ) from exc
+
+    # Persist and enqueue (safely rolling back credit hold if dispatch fails)
+    try:
+        created_job = await repo.create(job)
+        if hasattr(queue, "enqueue_stage_job"):
+            target_stage = "transcribe" if job.local_source_path else "download"
+            await queue.enqueue_stage_job(target_stage, job_id=created_job.id, priority=priority)
+        else:
+            await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    except Exception:
+        await credit_service.release_all_reserved(job.id, reason="Job persistence or enqueue failure")
+        raise
 
     await event_service.publish_event(
         job_id=created_job.id,
@@ -191,10 +218,11 @@ async def upload_job(
     _auth: Annotated[bool, Depends(verify_api_key)],
     event_service: Annotated[EventService, Depends(get_event_service)],
     current_user: Annotated[UserEntity, Depends(get_current_user)],
+    credit_service: Annotated[CreditService, Depends(get_credit_service)],
     custom_job_id: Annotated[str | None, Form()] = None,
     priority: Annotated[int, Form()] = 0,
     video_language: Annotated[str, Form()] = "auto",
-    target_clip_count: Annotated[int, Form()] = 5,
+    target_clip_count: Annotated[int, Form()] = 3,
     min_clip_duration: Annotated[float, Form()] = 30.0,
     max_clip_duration: Annotated[float, Form()] = 60.0,
     copy_language: Annotated[str, Form()] = "en",
@@ -216,11 +244,36 @@ async def upload_job(
         status=JobStatus.PENDING,
         current_stage="Waiting for available worker...",
     )
-    created_job = await repo.create(job)
-    if hasattr(queue, "enqueue_stage_job"):
-        await queue.enqueue_stage_job("transcribe", job_id=created_job.id, priority=priority)
-    else:
-        await queue.enqueue_job(job_id=created_job.id, priority=priority)
+
+    try:
+        await credit_service.reserve_credits(
+            user_id=current_user.id,
+            job_id=job.id,
+            target_clip_count=job.target_clip_count,
+        )
+    except InsufficientCreditsError as exc:
+        local_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail={
+                "error": {
+                    "code": "INSUFFICIENT_CREDITS",
+                    "message": str(exc),
+                    "required": exc.required,
+                    "available": exc.available,
+                }
+            },
+        ) from exc
+
+    try:
+        created_job = await repo.create(job)
+        if hasattr(queue, "enqueue_stage_job"):
+            await queue.enqueue_stage_job("transcribe", job_id=created_job.id, priority=priority)
+        else:
+            await queue.enqueue_job(job_id=created_job.id, priority=priority)
+    except Exception:
+        await credit_service.release_all_reserved(job.id, reason="Job persistence or enqueue failure")
+        raise
 
     await event_service.publish_event(
         job_id=created_job.id,
@@ -384,8 +437,9 @@ async def cancel_job(
     _auth: Annotated[bool, Depends(verify_api_key)],
     event_service: Annotated[EventService, Depends(get_event_service)],
     current_user: Annotated[UserEntity, Depends(get_current_user)],
+    credit_service: Annotated[CreditService, Depends(get_credit_service)],
 ) -> JobResponse:
-    """Signals cancellation to active or queued pipeline job."""
+    """Signals cancellation to active or queued pipeline job and releases held credits."""
     job = await repo.get_by_id(job_id)
     if job is None:
         raise HTTPException(
@@ -409,6 +463,13 @@ async def cancel_job(
     if not job.status.is_terminal:
         job.transition_to(JobStatus.CANCELLED, stage="Cancelled by operator")
     updated = await repo.update(job)
+
+    # Release any reserved credits held for this job back to the user's available balance
+    await credit_service.release_all_reserved(
+        job_id=job.id,
+        reason="Job cancelled by operator",
+    )
+
     await event_service.publish_event(
         job_id=updated.id,
         event_type="CANCELLED",
@@ -519,6 +580,7 @@ async def stream_clip_video(
     repo: Annotated[IJobRepository, Depends(get_repository)],
     _auth: Annotated[bool, Depends(verify_api_key)],
     current_user: Annotated[UserEntity, Depends(get_current_user)],
+    download: bool = False,
 ) -> FileResponse:
     """Streams the rendered MP4 video file for browser playback or download."""
     job = await repo.get_by_id(job_id)
@@ -527,10 +589,17 @@ async def stream_clip_video(
     _check_job_access(job, current_user)
 
     target_video: str | None = None
+    target_url: str | None = None
     for clip in job.rendered_clips:
         if clip.get("clip_id") == clip_id:
             target_video = clip.get("video_path")
+            target_url = clip.get("video_url")
             break
+
+    # If Cloudflare R2 / S3 URL is present, redirect directly to CDN stream
+    if target_url:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
     if not target_video or not Path(target_video).exists():
         raise HTTPException(
@@ -543,14 +612,16 @@ async def stream_clip_video(
             },
         )
 
+    disposition = "attachment" if download else "inline"
     return FileResponse(
         path=target_video,
         media_type="video/mp4",
         filename=f"{clip_id}.mp4",
-        content_disposition_type="inline",
+        content_disposition_type=disposition,
         headers={
             "Accept-Ranges": "bytes",
             "Cache-Control": "public, max-age=604800, immutable",
+            "Content-Disposition": f'{disposition}; filename="{clip_id}.mp4"',
         },
     )
 
@@ -574,10 +645,17 @@ async def stream_clip_thumbnail(
     _check_job_access(job, current_user)
 
     target_thumb: str | None = None
+    target_url: str | None = None
     for clip in job.rendered_clips:
         if clip.get("clip_id") == clip_id:
             target_thumb = clip.get("thumbnail_path")
+            target_url = clip.get("thumbnail_url")
             break
+
+    # If Cloudflare R2 / S3 URL is present, redirect directly to CDN thumbnail
+    if target_url:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
     if not target_thumb or not Path(target_thumb).exists():
         raise HTTPException(

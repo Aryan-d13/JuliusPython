@@ -1,0 +1,32 @@
+# Dockerfile.worker - Heavy Compute Video & AI Processing Worker for Azure
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# Install FFmpeg and multimedia libraries
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    libsm6 \
+    libxext6 \
+    curl \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install uv for fast dependency resolution
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
+# Copy project manifest and install dependencies
+COPY pyproject.toml README.md ./
+RUN uv pip install --system --no-cache -r pyproject.toml
+
+# Copy application source code
+COPY src/ ./src/
+
+# Create work directories for temporary video rendering
+RUN mkdir -p /app/temp /app/data/storage
+
+# Start Julius Background Worker Pool
+CMD ["python", "-m", "julius.cli.main", "worker", "start"]

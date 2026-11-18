@@ -13,6 +13,12 @@ import {
   Save,
   KeyRound,
   ShieldCheck,
+  Coins,
+  CreditCard,
+  Receipt,
+  ArrowUpRight,
+  ArrowDownLeft,
+  RefreshCcw,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { authApi } from "@/lib/api/auth";
@@ -21,6 +27,8 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "@/stores/use-toast";
+import { useCreditBalance, useCreditTransactions } from "@/hooks/use-credits";
+import { CreditStoreModal } from "@/components/billing/credit-store-modal";
 
 const profileSchema = z.object({
   full_name: z.string().min(2, "Name must be at least 2 characters"),
@@ -47,6 +55,9 @@ type PasswordFormValues = z.infer<typeof passwordSchema>;
 
 export default function SettingsPage() {
   const { user, setUser } = useAuth();
+  const { data: balance, refetch: refetchBalance } = useCreditBalance();
+  const { data: transactions, isLoading: isLoadingTx, refetch: refetchTx } = useCreditTransactions(25, 0);
+  const [storeModalOpen, setStoreModalOpen] = React.useState(false);
 
   // Profile Form
   const {
@@ -171,6 +182,168 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
 
+        {/* Credit Balance & Monetization Card */}
+        <Card className="bg-[#0F131D] border-[#1E2638] lg:col-span-2">
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <Coins className="h-4 w-4 text-amber-400" />
+                <CardTitle className="text-sm font-semibold">Video Credits & Billing</CardTitle>
+              </div>
+              <CardDescription className="text-xs">
+                Prepaid credit wallet. 10 credits per rendered viral clip.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  refetchBalance();
+                  refetchTx();
+                }}
+                className="gap-1.5"
+              >
+                <RefreshCcw className="h-3 w-3" />
+                <span>Refresh</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setStoreModalOpen(true)}
+                className="gap-1.5 bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-bold shadow-md shadow-red-950/40"
+              >
+                <Coins className="h-3.5 w-3.5" />
+                <span>Buy Credits</span>
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {/* Balance Metrics Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl border border-[#1E2638] bg-[#0A0D14] p-3.5">
+                <span className="text-[#64748B] block text-[10px] uppercase font-mono">Available Balance</span>
+                <span className="text-xl font-black text-white mt-1 block">
+                  {balance?.available_balance ?? 0}
+                </span>
+                <span className="text-[11px] text-emerald-400 mt-0.5 block">
+                  ~{Math.floor((balance?.available_balance ?? 0) / 10)} clips ready
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-[#1E2638] bg-[#0A0D14] p-3.5">
+                <span className="text-[#64748B] block text-[10px] uppercase font-mono">Reserved In-Flight</span>
+                <span className="text-xl font-black text-amber-400 mt-1 block">
+                  {balance?.reserved_balance ?? 0}
+                </span>
+                <span className="text-[11px] text-[#94A3B8] mt-0.5 block">Active rendering jobs</span>
+              </div>
+
+              <div className="rounded-xl border border-[#1E2638] bg-[#0A0D14] p-3.5">
+                <span className="text-[#64748B] block text-[10px] uppercase font-mono">Lifetime Purchased</span>
+                <span className="text-xl font-black text-white mt-1 block">
+                  {balance?.lifetime_purchased ?? 0}
+                </span>
+                <span className="text-[11px] text-indigo-400 mt-0.5 block">Total bought</span>
+              </div>
+
+              <div className="rounded-xl border border-[#1E2638] bg-[#0A0D14] p-3.5">
+                <span className="text-[#64748B] block text-[10px] uppercase font-mono">Lifetime Consumed</span>
+                <span className="text-xl font-black text-white mt-1 block">
+                  {balance?.lifetime_consumed ?? 0}
+                </span>
+                <span className="text-[11px] text-[#94A3B8] mt-0.5 block">
+                  {Math.floor((balance?.lifetime_consumed ?? 0) / 10)} reels created
+                </span>
+              </div>
+            </div>
+
+            {/* Audit Ledger Table */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Receipt className="h-4 w-4 text-[#94A3B8]" />
+                <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                  Transaction Audit Trail ({transactions?.total ?? 0})
+                </h4>
+              </div>
+
+              {isLoadingTx ? (
+                <div className="py-6 text-center text-xs text-[#94A3B8]">Loading transactions...</div>
+              ) : !transactions?.items?.length ? (
+                <div className="py-6 text-center text-xs text-[#64748B] bg-[#0A0D14] rounded-xl border border-[#1E2638]">
+                  No credit transactions recorded yet. Purchase a pack to start clipping.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-[#1E2638]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#0A0D14] text-[#64748B] font-mono uppercase text-[10px] border-b border-[#1E2638]">
+                      <tr>
+                        <th className="py-2.5 px-3">Date</th>
+                        <th className="py-2.5 px-3">Type</th>
+                        <th className="py-2.5 px-3">Amount</th>
+                        <th className="py-2.5 px-3">Balance After</th>
+                        <th className="py-2.5 px-3">Description</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1A2234] bg-[#0D101A]">
+                      {transactions.items.map((tx) => {
+                        const isPositive = tx.amount > 0;
+                        const isCapture = tx.transaction_type === "CAPTURE";
+                        return (
+                          <tr key={tx.id} className="hover:bg-[#121624] transition-colors">
+                            <td className="py-2.5 px-3 text-[#94A3B8] whitespace-nowrap font-mono text-[11px]">
+                              {new Date(tx.created_at).toLocaleDateString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <Badge
+                                variant={
+                                  tx.transaction_type === "PURCHASE"
+                                    ? "success"
+                                    : tx.transaction_type === "RESERVATION"
+                                    ? "warning"
+                                    : tx.transaction_type === "RELEASE"
+                                    ? "secondary"
+                                    : "default"
+                                }
+                                className="text-[10px] px-1.5 py-0"
+                              >
+                                {tx.transaction_type}
+                              </Badge>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-bold whitespace-nowrap">
+                              <span
+                                className={
+                                  isPositive
+                                    ? "text-emerald-400"
+                                    : isCapture
+                                    ? "text-red-400"
+                                    : "text-amber-400"
+                                }
+                              >
+                                {isPositive ? `+${tx.amount}` : tx.amount}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-white whitespace-nowrap">
+                              {tx.balance_after}
+                            </td>
+                            <td className="py-2.5 px-3 text-[#94A3B8] max-w-xs truncate">
+                              {tx.description}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Change Password Card */}
         <Card className="bg-[#0F131D] border-[#1E2638]">
           <CardHeader>
@@ -274,6 +447,11 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <CreditStoreModal
+        open={storeModalOpen}
+        onOpenChange={setStoreModalOpen}
+      />
     </div>
   );
 }

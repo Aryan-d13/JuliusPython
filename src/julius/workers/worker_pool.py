@@ -18,7 +18,9 @@ from julius.application.use_cases.transcribe_audio import TranscribeAudioUseCase
 from julius.config.settings import Settings, get_settings
 from julius.core.logging import get_logger
 from julius.domain.interfaces.repository import IJobRepository
+from julius.domain.services.credit_service import CreditService
 from julius.infrastructure.queue.redis_queue import RedisTaskQueue
+from julius.infrastructure.storage.sqlite_repository import SqliteBillingRepository
 from julius.workers.worker import JobWorker
 
 logger = get_logger(__name__)
@@ -45,6 +47,7 @@ class WorkerPool:
         settings: Settings | None = None,
         event_service: EventService | None = None,
         staged: bool | None = None,
+        credit_service: CreditService | None = None,
     ) -> None:
         self.queue = queue
         self.repository = repository
@@ -58,6 +61,17 @@ class WorkerPool:
         self.gpu_semaphore = asyncio.Semaphore(self.gpu_concurrency)
         self.settings = settings or get_settings()
         self.event_service = event_service
+
+        if credit_service is not None:
+            self.credit_service = credit_service
+        elif hasattr(self.repository, "_engine") and hasattr(self.repository, "_session_factory"):
+            billing_repo = SqliteBillingRepository(
+                engine=self.repository._engine,
+                session_factory=self.repository._session_factory,
+            )
+            self.credit_service = CreditService(billing_repo=billing_repo)
+        else:
+            self.credit_service = None
 
         self.ingest_use_case = ingest_use_case
         self.transcribe_use_case = transcribe_use_case
@@ -96,6 +110,7 @@ class WorkerPool:
             settings=self.settings,
             min_idle_recovery_seconds=self.min_idle_recovery_seconds,
             event_service=self.event_service,
+            credit_service=self.credit_service,
         )
 
     async def _worker_loop(self, worker_index: int, stage: str | None = None) -> None:
