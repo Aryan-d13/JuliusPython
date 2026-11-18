@@ -463,6 +463,7 @@ async def test_stage_worker_failure(mock_queue, mock_repo, tmp_path):
     job = JobEntity(
         id="job-fail-staged",
         source_url="https://youtube.com/watch?v=123",
+        max_retries=0,
     )
     await mock_repo.create(job)
 
@@ -486,6 +487,49 @@ async def test_stage_worker_failure(mock_queue, mock_repo, tmp_path):
     assert updated.status == JobStatus.FAILED
     assert "Disk full error" in updated.error_message
     mock_queue.ack_stage_job.assert_awaited_once_with("download", "msg-f-1")
+
+
+@pytest.mark.asyncio
+async def test_stage_worker_retry_on_transient_failure(mock_queue, mock_repo, tmp_path, monkeypatch):
+    # Patch asyncio.sleep so unit test runs instantly
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
+
+    job = JobEntity(
+        id="job-retry-staged",
+        source_url="https://youtube.com/watch?v=123",
+        max_retries=3,
+        retry_count=0,
+    )
+    await mock_repo.create(job)
+
+    mock_queue.dequeue_stage_message.return_value = ("msg-r-1", "job-retry-staged", 0)
+
+    ingest_uc = AsyncMock()
+    ingest_uc.execute.side_effect = ConnectionResetError("Connection lost to host")
+
+    worker = JobWorker(
+        worker_id="w-retry",
+        queue=mock_queue,
+        repository=mock_repo,
+        ingest_use_case=ingest_uc,
+        settings=Settings(temp_dir=tmp_path),
+    )
+
+    handled = await worker.process_stage_job("download")
+    assert handled is True
+
+    updated = await mock_repo.get_by_id("job-retry-staged")
+    assert updated.status != JobStatus.FAILED
+    assert updated.retry_count == 1
+    assert "Retrying download" in updated.current_stage
+
+    mock_queue.enqueue_stage_job.assert_awaited_once_with(
+        stage="download",
+        job_id="job-retry-staged",
+        priority=0,
+        retry_count=1,
+    )
+    mock_queue.ack_stage_job.assert_awaited_once_with("download", "msg-r-1")
 
 
 @pytest.mark.asyncio

@@ -412,11 +412,20 @@ class MediaDownloader:
             "format": format_spec,
             "outtmpl": out_template,
             "max_filesize": self.max_file_size_bytes,
-            "socket_timeout": self.timeout_seconds,
+            "socket_timeout": max(self.timeout_seconds, 60),
             "quiet": True,
             "no_warnings": True,
             "progress_hooks": [_progress_hook],
             "merge_output_format": "mp4",
+            # Resilient network retry configuration
+            "retries": 15,
+            "fragment_retries": 15,
+            "file_access_retries": 5,
+            "extractor_retries": 5,
+            "continuedl": True,
+            "buffersize": 1024 * 1024,
+            "http_chunk_size": 10485760,
+            "nocheckcertificate": True,
         }
 
         def _run_ydl():
@@ -443,10 +452,31 @@ class MediaDownloader:
                     return Path(filename).with_suffix(".mp4")
                 return Path(filename)
 
-        try:
-            downloaded_path = await asyncio.to_thread(_run_ydl)
-        except Exception as exc:
-            raise NetworkDownloadError(f"yt-dlp download failed for URL '{url}': {exc}") from exc
+        max_download_attempts = 4
+        last_exc: Exception | None = None
+        downloaded_path: Path | None = None
+
+        for attempt in range(1, max_download_attempts + 1):
+            try:
+                downloaded_path = await asyncio.to_thread(_run_ydl)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "ytdlp_download_transient_failure_retrying",
+                    url=url,
+                    attempt=attempt,
+                    max_attempts=max_download_attempts,
+                    error=str(exc),
+                )
+                if attempt < max_download_attempts:
+                    await asyncio.sleep(min(2 ** attempt, 10))
+
+        if last_exc is not None or downloaded_path is None:
+            raise NetworkDownloadError(
+                f"yt-dlp download failed after {max_download_attempts} attempts for URL '{url}': {last_exc}"
+            ) from last_exc
 
         # Find the actual downloaded file if filename changed
         if not downloaded_path.exists():

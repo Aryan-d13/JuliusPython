@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import redis.asyncio as aioredis
+from redis.backoff import ExponentialBackoff
+from redis.retry import Retry
 
 from julius.config.settings import Settings, get_settings
 from julius.core.logging import get_logger
@@ -73,6 +75,12 @@ class EventService:
                 self.settings.redis_url,
                 decode_responses=True,
                 protocol=2,
+                socket_timeout=30.0,
+                socket_connect_timeout=15.0,
+                socket_keepalive=True,
+                health_check_interval=30,
+                retry_on_timeout=True,
+                retry=Retry(ExponentialBackoff(cap=10, base=1), 3),
             )
             self._loop = current_loop
         return self._redis
@@ -120,14 +128,17 @@ class EventService:
             logger.debug("event_stream_xadd_error", error=str(stream_err))
 
         # 2. Broadcast to live Pub/Sub subscribers
-        await client.publish(channel, serialized)
-        logger.debug(
-            "event_published_to_redis",
-            channel=channel,
-            event_type=event_type,
-            status=status,
-            event_id=event_id,
-        )
+        try:
+            await client.publish(channel, serialized)
+            logger.debug(
+                "event_published_to_redis",
+                channel=channel,
+                event_type=event_type,
+                status=status,
+                event_id=event_id,
+            )
+        except Exception as pub_err:  # noqa: BLE001
+            logger.warning("event_pubsub_publish_error", error=str(pub_err), channel=channel)
 
     async def subscribe_sse_stream(
         self,
@@ -216,10 +227,15 @@ class EventService:
         try:
             while True:
                 # Non-blocking poll message with 1s timeout
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True,
-                    timeout=1.0,
-                )
+                try:
+                    message = await pubsub.get_message(
+                        ignore_subscribe_messages=True,
+                        timeout=1.0,
+                    )
+                except Exception as get_msg_err:  # noqa: BLE001
+                    logger.debug("pubsub_get_message_error", error=str(get_msg_err))
+                    await asyncio.sleep(1.0)
+                    message = None
 
                 if message and message.get("type") == "message":
                     raw_data = message.get("data")

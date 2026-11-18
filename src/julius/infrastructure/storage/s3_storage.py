@@ -7,6 +7,7 @@ Provides high-performance, asynchronous-friendly object storage for:
 Works seamlessly with Cloudflare R2, AWS S3, MinIO, or Azure Blob (via S3 gateway).
 """
 
+import time
 from pathlib import Path
 import boto3
 from botocore.config import Config
@@ -32,7 +33,9 @@ class S3StorageAdapter:
             "aws_secret_access_key": self.settings.s3_secret_access_key,
             "config": Config(
                 signature_version="s3v4",
-                retries={"max_attempts": 3, "mode": "standard"},
+                connect_timeout=20,
+                read_timeout=60,
+                retries={"max_attempts": 5, "mode": "adaptive"},
             ),
         }
         if self.settings.s3_endpoint_url:
@@ -46,20 +49,40 @@ class S3StorageAdapter:
         object_key: str,
         content_type: str = "video/mp4",
     ) -> str:
-        """Uploads a local file to S3/R2 and returns the public CDN URL or presigned URL."""
+        """Uploads a local file to S3/R2 with retry backoff and returns public CDN URL or presigned URL."""
         path = Path(local_path)
         if not path.is_file():
             raise FileNotFoundError(f"Cannot upload non-existent file: {path}")
 
         extra_args = {"ContentType": content_type}
-        self._s3.upload_file(
-            Filename=str(path),
-            Bucket=self.bucket_name,
-            Key=object_key,
-            ExtraArgs=extra_args,
-        )
-        logger.info("s3_file_uploaded", bucket=self.bucket_name, key=object_key)
+        max_attempts = 4
+        last_exc: Exception | None = None
 
+        for attempt in range(1, max_attempts + 1):
+            try:
+                self._s3.upload_file(
+                    Filename=str(path),
+                    Bucket=self.bucket_name,
+                    Key=object_key,
+                    ExtraArgs=extra_args,
+                )
+                logger.info("s3_file_uploaded", bucket=self.bucket_name, key=object_key, attempt=attempt)
+                return self.get_url(object_key)
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "s3_upload_transient_failure_retrying",
+                    bucket=self.bucket_name,
+                    key=object_key,
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                    error=str(exc),
+                )
+                if attempt < max_attempts:
+                    time.sleep(min(2 ** attempt, 10))
+
+        if last_exc is not None:
+            raise last_exc
         return self.get_url(object_key)
 
     def get_url(self, object_key: str, expires_in: int = 3600) -> str:

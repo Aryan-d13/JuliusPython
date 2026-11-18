@@ -187,18 +187,25 @@ class JobWorker:
         except Exception as exc:
             log.exception("pipeline_stage_failed", error=str(exc))
             current = await self.repository.get_by_id(job_id)
-            if current and not current.status.is_terminal:
-                current.mark_failed(
-                    error=str(exc),
-                    error_details={
-                        "error_type": type(exc).__name__,
-                        "error_message": str(exc),
-                        "worker_id": self.worker_id,
-                        "retry_count": retry_count,
-                    },
-                )
-                await self.repository.update(current)
-                await self._emit_event(current, "FAILED", {"error": str(exc)})
+            max_retries = current.max_retries if current else 3
+            if retry_count >= max_retries:
+                if current and not current.status.is_terminal:
+                    current.mark_failed(
+                        error=str(exc),
+                        error_details={
+                            "error_type": type(exc).__name__,
+                            "error_message": str(exc),
+                            "worker_id": self.worker_id,
+                            "retry_count": retry_count,
+                        },
+                    )
+                    await self.repository.update(current)
+                    await self._emit_event(current, "FAILED", {"error": str(exc)})
+            else:
+                if current and not current.status.is_terminal:
+                    current.retry_count = retry_count + 1
+                    current.current_stage = f"Retrying pipeline (attempt {retry_count + 1}/{max_retries})..."
+                    await self.repository.update(current)
 
             # Route to retry or dead-letter queue via nack
             await self.queue.nack_job(
@@ -206,7 +213,7 @@ class JobWorker:
                 job_id=job_id,
                 error=str(exc),
                 retry_count=retry_count,
-                max_retries=current.max_retries if current else 3,
+                max_retries=max_retries,
             )
 
         finally:
@@ -332,29 +339,77 @@ class JobWorker:
         except Exception as exc:
             log.exception("stage_execution_failed", stage=stage, error=str(exc))
             current = await self.repository.get_by_id(job_id)
-            if current and not current.status.is_terminal:
-                current.mark_failed(
-                    error=str(exc),
-                    error_details={
-                        "error_type": type(exc).__name__,
-                        "error_message": str(exc),
-                        "worker_id": self.worker_id,
-                        "stage": stage,
-                        "retry_count": retry_count,
-                    },
-                )
-                await self.repository.update(current)
-                await self._emit_event(current, "FAILED", {"error": str(exc)})
-            if self.credit_service is not None:
-                try:
-                    await self.credit_service.release_all_reserved(
-                        job_id=job_id,
-                        reason=f"Job failed during stage {stage}: {exc}",
-                    )
-                except Exception as credit_err:
-                    log.warning("failed_to_release_credits_on_failure", error=str(credit_err), job_id=job_id)
+            max_retries = current.max_retries if current else 3
 
-            await self.queue.ack_stage_job(stage, msg_id)
+            if retry_count < max_retries:
+                new_retry = retry_count + 1
+                backoff_delay = min(2 ** new_retry, 30)
+                log.warning(
+                    "stage_job_transient_error_scheduling_retry",
+                    stage=stage,
+                    job_id=job_id,
+                    retry_count=new_retry,
+                    max_retries=max_retries,
+                    backoff_delay=backoff_delay,
+                    error=str(exc),
+                )
+                if current and not current.status.is_terminal:
+                    current.retry_count = new_retry
+                    current.current_stage = f"Retrying {stage} (attempt {new_retry}/{max_retries})..."
+                    try:
+                        await self.repository.update(current)
+                        await self._emit_event(
+                            current,
+                            "STAGE_PROGRESS",
+                            {
+                                "stage": stage,
+                                "retry_count": new_retry,
+                                "max_retries": max_retries,
+                                "error": str(exc),
+                                "retry_in_seconds": backoff_delay,
+                            },
+                        )
+                    except Exception as db_err:
+                        log.warning("db_update_failed_during_retry", error=str(db_err))
+
+                await asyncio.sleep(backoff_delay)
+                priority_val = 0
+                await self.queue.enqueue_stage_job(
+                    stage=stage,
+                    job_id=job_id,
+                    priority=priority_val,
+                    retry_count=new_retry,
+                )
+                await self.queue.ack_stage_job(stage, msg_id)
+            else:
+                log.error("stage_job_retries_exhausted_marking_failed", stage=stage, job_id=job_id, retry_count=retry_count)
+                if current and not current.status.is_terminal:
+                    current.mark_failed(
+                        error=str(exc),
+                        error_details={
+                            "error_type": type(exc).__name__,
+                            "error_message": str(exc),
+                            "worker_id": self.worker_id,
+                            "stage": stage,
+                            "retry_count": retry_count,
+                        },
+                    )
+                    try:
+                        await self.repository.update(current)
+                        await self._emit_event(current, "FAILED", {"error": str(exc)})
+                    except Exception as db_err:
+                        log.warning("db_update_failed_during_mark_failed", error=str(db_err))
+
+                if self.credit_service is not None:
+                    try:
+                        await self.credit_service.release_all_reserved(
+                            job_id=job_id,
+                            reason=f"Job failed during stage {stage} after {max_retries} retries: {exc}",
+                        )
+                    except Exception as credit_err:
+                        log.warning("failed_to_release_credits_on_failure", error=str(credit_err), job_id=job_id)
+
+                await self.queue.ack_stage_job(stage, msg_id)
 
         finally:
             if heartbeat_task and not heartbeat_task.done():

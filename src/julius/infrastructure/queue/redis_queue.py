@@ -10,7 +10,9 @@ import uuid
 from typing import Any
 
 import redis.asyncio as aioredis
+from redis.backoff import ExponentialBackoff
 from redis.exceptions import ResponseError
+from redis.retry import Retry
 
 from julius.core.logging import get_logger
 from julius.domain.interfaces.queue import ITaskQueue
@@ -74,6 +76,12 @@ class RedisTaskQueue(ITaskQueue):
                 redis_url,
                 decode_responses=True,
                 protocol=2,  # RESP2 ensures compatibility with Redis 5.x on Windows as well as 6/7/8+
+                socket_timeout=30.0,
+                socket_connect_timeout=15.0,
+                socket_keepalive=True,
+                health_check_interval=30,
+                retry_on_timeout=True,
+                retry=Retry(ExponentialBackoff(cap=10, base=1), 3),
             )
 
         self._release_script = self._client.register_script(RELEASE_LEASE_SCRIPT)
