@@ -46,6 +46,10 @@ class IJobRepository(ABC):
     async def reconcile_stale_jobs(self, max_age_hours: float = 2.0) -> int:
         """Reconciles stale non-terminal jobs older than max_age_hours to terminal state."""
 
+    @abstractmethod
+    async def purge_expired_clips(self, max_age_hours: float = 24.0) -> list[str]:
+        """Purges rendered clip URLs for completed jobs older than max_age_hours."""
+
 
 class IUserRepository(ABC):
     """Abstract port for durable User entity persistence."""

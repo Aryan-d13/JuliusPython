@@ -433,6 +433,43 @@ class SqliteJobRepository(IJobRepository):
                 logger.info("reconciled_stale_jobs", count=reconciled, cutoff=cutoff.isoformat())
             return reconciled
 
+    async def purge_expired_clips(self, max_age_hours: float = 24.0) -> list[str]:
+        """Finds completed jobs older than max_age_hours, marks rendered clips as expired,
+
+        and returns the list of purged job IDs so cloud assets can be deleted.
+        """
+        cutoff = datetime.now(UTC) - timedelta(hours=max_age_hours)
+        purged_job_ids: list[str] = []
+        async with self._session_factory() as session, session.begin():
+            query = (
+                sa.select(JobModel)
+                .where(
+                    JobModel.status == JobStatus.COMPLETED.value,
+                    JobModel.completed_at < cutoff,
+                )
+            )
+            result = await session.execute(query)
+            jobs = result.scalars().all()
+            for job_model in jobs:
+                if job_model.rendered_clips:
+                    has_active = any(not c.get("expired") for c in job_model.rendered_clips if isinstance(c, dict))
+                    if has_active:
+                        purged_job_ids.append(job_model.id)
+                        expired_clips = []
+                        for c in job_model.rendered_clips:
+                            if isinstance(c, dict):
+                                c_copy = dict(c)
+                                c_copy["expired"] = True
+                                c_copy.pop("video_url", None)
+                                c_copy.pop("thumbnail_url", None)
+                                c_copy.pop("video_path", None)
+                                expired_clips.append(c_copy)
+                        job_model.rendered_clips = expired_clips
+
+        if purged_job_ids:
+            logger.info("purged_expired_clips_records", count=len(purged_job_ids), cutoff=cutoff.isoformat())
+        return purged_job_ids
+
     async def close(self) -> None:
         """Disposes the underlying database engine connections."""
         await self._engine.dispose()

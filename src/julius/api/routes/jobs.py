@@ -327,6 +327,24 @@ async def list_jobs(
         except Exception:
             pass
 
+    # Auto-purge clips older than 24 hours from Cloudflare R2 and DB
+    if hasattr(repo, "purge_expired_clips"):
+        try:
+            purged = await repo.purge_expired_clips(max_age_hours=24.0)
+            if purged:
+                s3_settings = get_settings()
+                is_cloud_storage = (
+                    getattr(s3_settings, "storage_backend", "local") == "s3"
+                    or bool(getattr(s3_settings, "s3_endpoint_url", None) and getattr(s3_settings, "s3_access_key_id", None))
+                )
+                if is_cloud_storage:
+                    from julius.infrastructure.storage.s3_storage import S3StorageAdapter
+                    s3 = S3StorageAdapter(s3_settings)
+                    for jid in purged:
+                        s3.delete_job_assets(jid)
+        except Exception:
+            pass
+
     jobs = await repo.list_jobs(
         status=parsed_status, user_id=current_user.id, limit=limit, offset=offset
     )
@@ -590,11 +608,24 @@ async def stream_clip_video(
 
     target_video: str | None = None
     target_url: str | None = None
+    target_clip: dict[str, Any] | None = None
     for clip in job.rendered_clips:
         if clip.get("clip_id") == clip_id:
+            target_clip = clip
             target_video = clip.get("video_path")
             target_url = clip.get("video_url")
             break
+
+    if target_clip and target_clip.get("expired"):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail={
+                "error": {
+                    "code": "CLIP_EXPIRED",
+                    "message": "This clip has expired after 24 hours and was automatically purged.",
+                }
+            },
+        )
 
     # If Cloudflare R2 / S3 URL is present, redirect directly to CDN stream
     if target_url:

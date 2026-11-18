@@ -765,7 +765,11 @@ class JobWorker:
                 rendered_clip_data = render_result.model_dump(mode="json")
 
                 # If cloud object storage is enabled, upload rendered assets to S3 / Cloudflare R2
-                if getattr(self.settings, "storage_backend", "local") == "s3":
+                is_cloud_storage = (
+                    getattr(self.settings, "storage_backend", "local") == "s3"
+                    or bool(getattr(self.settings, "s3_endpoint_url", None) and getattr(self.settings, "s3_access_key_id", None))
+                )
+                if is_cloud_storage:
                     try:
                         from julius.infrastructure.storage.s3_storage import S3StorageAdapter
                         s3 = S3StorageAdapter(self.settings)
@@ -1060,7 +1064,11 @@ class JobWorker:
                 rendered_clip_data = render_result.model_dump(mode="json")
 
                 # If cloud object storage is enabled, upload rendered assets to S3 / Cloudflare R2
-                if getattr(self.settings, "storage_backend", "local") == "s3":
+                is_cloud_storage = (
+                    getattr(self.settings, "storage_backend", "local") == "s3"
+                    or bool(getattr(self.settings, "s3_endpoint_url", None) and getattr(self.settings, "s3_access_key_id", None))
+                )
+                if is_cloud_storage:
                     try:
                         from julius.infrastructure.storage.s3_storage import S3StorageAdapter
                         s3 = S3StorageAdapter(self.settings)

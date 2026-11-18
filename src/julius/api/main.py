@@ -73,7 +73,40 @@ async def lifespan(app: FastAPI):
         deps._queue = queue
         created_queue = True
 
+    # Background hourly task to auto-purge clips older than 24h and reconcile stale jobs
+    async def _hourly_cleanup_loop():
+        while True:
+            try:
+                await asyncio.sleep(3600)
+                if deps._repository and hasattr(deps._repository, "reconcile_stale_jobs"):
+                    await deps._repository.reconcile_stale_jobs(max_age_hours=2.0)
+                if deps._repository and hasattr(deps._repository, "purge_expired_clips"):
+                    purged_ids = await deps._repository.purge_expired_clips(max_age_hours=24.0)
+                    if purged_ids:
+                        is_cloud_storage = (
+                            getattr(settings, "storage_backend", "local") == "s3"
+                            or bool(getattr(settings, "s3_endpoint_url", None) and getattr(settings, "s3_access_key_id", None))
+                        )
+                        if is_cloud_storage:
+                            from julius.infrastructure.storage.s3_storage import S3StorageAdapter
+                            s3 = S3StorageAdapter(settings)
+                            for jid in purged_ids:
+                                s3.delete_job_assets(jid)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.warning("hourly_cleanup_error", error=str(e))
+
+    cleanup_task = asyncio.create_task(_hourly_cleanup_loop())
+
     yield
+
+    if cleanup_task and not cleanup_task.done():
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
 
     # Clean shutdown
     logger.info("api_service_shutting_down")

@@ -103,3 +103,19 @@ class S3StorageAdapter:
             logger.info("s3_file_deleted", bucket=self.bucket_name, key=object_key)
         except Exception as exc:
             logger.warning("s3_file_delete_failed", key=object_key, error=str(exc))
+
+    def delete_job_assets(self, job_id: str) -> int:
+        """Deletes all objects stored under jobs/{job_id}/ in Cloudflare R2 / S3."""
+        prefix = f"jobs/{job_id}/"
+        deleted_count = 0
+        try:
+            paginator = self._s3.get_paginator("list_objects_v2")
+            for page in paginator.paginate(Bucket=self.bucket_name, Prefix=prefix):
+                items = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+                if items:
+                    self._s3.delete_objects(Bucket=self.bucket_name, Delete={"Objects": items})
+                    deleted_count += len(items)
+            logger.info("s3_job_assets_deleted", bucket=self.bucket_name, job_id=job_id, count=deleted_count)
+        except Exception as exc:
+            logger.warning("s3_delete_job_assets_failed", job_id=job_id, error=str(exc))
+        return deleted_count
