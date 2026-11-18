@@ -186,9 +186,12 @@ export function SafeVideoPlayer({
       .catch((err) => {
         if (isCancelled || err.name === "AbortError") return;
         console.warn("SafeVideoPlayer: blob fetch failed, falling back to direct stream:", err);
-        setError(err.message || "Failed to load video");
+        // Gracefully fall back to direct stream in the native <video> tag
+        setBlobUrl(src);
+        setError(null);
         setLoading(false);
         onLoadingChangeRef.current?.(false);
+        onBlobReadyRef.current?.(src);
       });
 
     return () => {
@@ -237,6 +240,10 @@ export function SafeVideoPlayer({
         controls={controls}
         playsInline={playsInline}
         preload={preload}
+        onError={(e) => {
+          console.warn("Direct video stream playback error:", e);
+          setError("Direct video stream was interrupted. You can retry or download the file directly.");
+        }}
         {...rest}
       />
       {loading && !blobUrl && (

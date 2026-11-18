@@ -599,7 +599,15 @@ async def stream_clip_video(
     # If Cloudflare R2 / S3 URL is present, redirect directly to CDN stream
     if target_url:
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return RedirectResponse(
+            url=target_url,
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+                "Access-Control-Allow-Headers": "*",
+            },
+        )
 
     if not target_video or not Path(target_video).exists():
         raise HTTPException(
@@ -655,7 +663,15 @@ async def stream_clip_thumbnail(
     # If Cloudflare R2 / S3 URL is present, redirect directly to CDN thumbnail
     if target_url:
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return RedirectResponse(
+            url=target_url,
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+                "Access-Control-Allow-Headers": "*",
+            },
+        )
 
     if not target_thumb or not Path(target_thumb).exists():
         raise HTTPException(
