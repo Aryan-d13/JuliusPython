@@ -151,7 +151,7 @@ class Settings(BaseSettings):
         description="Razorpay webhook HMAC verification secret",
     )
     welcome_credits: int = Field(
-        default=0,
+        default=30,
         ge=0,
         validation_alias=AliasChoices("julius_welcome_credits", "welcome_credits"),
         description="Initial free promotional credits awarded to all users on signup",
