@@ -4,6 +4,7 @@ FROM python:3.12-slim
 # Prevent Python from writing .pyc and enable unbuffered logging
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
     PORT=8000
 
 WORKDIR /app
@@ -20,8 +21,9 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 COPY pyproject.toml README.md ./
 RUN uv pip install --system --no-cache -r pyproject.toml
 
-# Copy application source code
+# Copy application source code and install package
 COPY src/ ./src/
+RUN uv pip install --system --no-cache -e .
 
 # Non-root user for security
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
