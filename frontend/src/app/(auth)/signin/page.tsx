@@ -38,7 +38,7 @@ function SignInContent() {
     } catch (err: unknown) {
       const error = err as Error;
       if (error.message?.includes("Network Error")) {
-        setErrorMsg("Backend server is offline. Please ensure start_julius_local.bat or start_julius_vercel_tunnel.bat is running on your machine.");
+        setErrorMsg("Server is starting up from standby. Please hold on and try again in a few moments.");
       } else {
         setErrorMsg(error.message || "Failed to sign in with Google.");
       }

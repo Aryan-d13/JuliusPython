@@ -36,7 +36,7 @@ export function getApiBaseUrl(): string {
     }
   }
 
-  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  return process.env.NEXT_PUBLIC_API_URL || "https://julius-api-s9a1.onrender.com";
 }
 
 export function setCustomApiUrl(url: string): void {

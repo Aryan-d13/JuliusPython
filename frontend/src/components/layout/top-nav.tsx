@@ -100,12 +100,12 @@ export function TopNav({ onMenuToggle }: { onMenuToggle: () => void }) {
             className="flex items-center gap-1.5 rounded-full border border-[#1E2433] bg-[#0E111A] px-2.5 py-1 text-[11px] font-medium text-[#64748B] hover:border-[#2D3748] cursor-pointer transition-colors"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[#64748B] animate-pulse" />
-            <span className="hidden sm:inline">Checking Engine...</span>
+            <span className="hidden sm:inline">Connecting...</span>
           </button>
         ) : isOnline ? (
           <button
             onClick={handleOpenConfig}
-            title="Local Julius backend is connected. Click to view or change backend tunnel."
+            title="Cloud Julius video engine is online and connected."
             className="flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-400 tracking-wide hover:bg-emerald-500/20 hover:border-emerald-500/40 cursor-pointer transition-all"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
@@ -114,11 +114,11 @@ export function TopNav({ onMenuToggle }: { onMenuToggle: () => void }) {
         ) : (
           <button
             onClick={handleOpenConfig}
-            title="Local backend is unreachable. Click to paste your current tunnel URL or reconnect."
-            className="flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-400 tracking-wide hover:bg-amber-500/20 hover:border-amber-500/50 cursor-pointer transition-all animate-pulse"
+            title="Server is starting up from standby. Please hold on..."
+            className="flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-400 tracking-wide hover:bg-amber-500/20 hover:border-amber-500/50 cursor-pointer transition-all"
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-            <span>SERVER OFFLINE</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
+            <span>SERVER STARTING...</span>
             <SettingsIcon className="h-3 w-3 ml-0.5 opacity-70" />
           </button>
         )}
@@ -170,7 +170,7 @@ export function TopNav({ onMenuToggle }: { onMenuToggle: () => void }) {
                   className="w-full rounded-xl border border-[#23293D] bg-[#07080B] px-3.5 py-2.5 text-xs text-white placeholder-[#64748B] focus:border-red-500 focus:outline-none transition-colors"
                 />
                 <p className="mt-1.5 text-[10px] text-[#64748B] leading-relaxed">
-                  When you run <code className="text-red-400 bg-red-500/10 px-1 py-0.5 rounded">start_julius_vercel_tunnel.bat</code>, paste the active Tunnel URL here if it changed.
+                  Default: <code className="text-red-400 bg-red-500/10 px-1 py-0.5 rounded">https://julius-api-s9a1.onrender.com</code>. Custom URL override optional.
                 </p>
               </div>
 

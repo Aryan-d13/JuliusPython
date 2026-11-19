@@ -12,7 +12,7 @@ interface UseServerHealthReturn {
   checkHealth: () => Promise<boolean>;
 }
 
-export function useServerHealth(pollIntervalMs = 12000): UseServerHealthReturn {
+export function useServerHealth(pollIntervalMs = 15000): UseServerHealthReturn {
   const [status, setStatus] = useState<ServerHealthState>("checking");
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
   const isMountedRef = useRef(true);
@@ -20,7 +20,7 @@ export function useServerHealth(pollIntervalMs = 12000): UseServerHealthReturn {
   const checkHealth = useCallback(async (): Promise<boolean> => {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
       const baseUrl = getApiBaseUrl();
 
       const res = await fetch(`${baseUrl}/api/v1/health`, {
@@ -61,9 +61,18 @@ export function useServerHealth(pollIntervalMs = 12000): UseServerHealthReturn {
 
   useEffect(() => {
     isMountedRef.current = true;
-    checkHealth();
+    let timerId: ReturnType<typeof setTimeout>;
 
-    const intervalId = setInterval(checkHealth, pollIntervalMs);
+    const poll = async () => {
+      const ok = await checkHealth();
+      if (isMountedRef.current) {
+        // Fast 3.5s retry while starting/offline; standard interval once online
+        const delay = ok ? pollIntervalMs : 3500;
+        timerId = setTimeout(poll, delay);
+      }
+    };
+
+    poll();
 
     const handleFocus = () => {
       checkHealth();
@@ -74,7 +83,7 @@ export function useServerHealth(pollIntervalMs = 12000): UseServerHealthReturn {
 
     return () => {
       isMountedRef.current = false;
-      clearInterval(intervalId);
+      clearTimeout(timerId);
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("online", handleFocus);
     };
