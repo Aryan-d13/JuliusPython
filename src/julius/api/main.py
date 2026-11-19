@@ -4,6 +4,7 @@ Provides versioned REST API endpoints, real-time Server-Sent Events telemetry,
 multipart streaming video uploads, authentication, and Prometheus metrics.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, status
