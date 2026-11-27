@@ -12,17 +12,107 @@ import {
   ArrowRight,
   Play,
   Check,
+  Coins,
+  ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { useAuth } from "@/hooks/use-auth";
+import { getApiBaseUrl } from "@/lib/api/client";
+import type { CreditPackage } from "@/lib/api/credits";
+
+const DEFAULT_PRICING_PACKAGES: CreditPackage[] = [
+  {
+    id: "starter_100",
+    name: "Starter Pack",
+    credits: 100,
+    price_usd_cents: 1000,
+    price_inr_paise: 79900,
+    price_usd_formatted: "$10.00",
+    price_inr_formatted: "₹799",
+    price_per_clip_usd: 1.0,
+    badge: null,
+    paddle_price_id: null,
+  },
+  {
+    id: "creator_500",
+    name: "Creator Pack",
+    credits: 500,
+    price_usd_cents: 4000,
+    price_inr_paise: 299900,
+    price_usd_formatted: "$40.00",
+    price_inr_formatted: "₹2,999",
+    price_per_clip_usd: 0.8,
+    badge: "Popular",
+    paddle_price_id: null,
+  },
+  {
+    id: "pro_1500",
+    name: "Pro Studio",
+    credits: 1500,
+    price_usd_cents: 9900,
+    price_inr_paise: 749900,
+    price_usd_formatted: "$99.00",
+    price_inr_formatted: "₹7,499",
+    price_per_clip_usd: 0.66,
+    badge: "Best Value",
+    paddle_price_id: null,
+  },
+  {
+    id: "studio_5000",
+    name: "Agency Scale",
+    credits: 5000,
+    price_usd_cents: 24900,
+    price_inr_paise: 1899900,
+    price_usd_formatted: "$249.00",
+    price_inr_formatted: "₹18,999",
+    price_per_clip_usd: 0.5,
+    badge: "Agency",
+    paddle_price_id: null,
+  },
+];
 
 export default function LandingPage() {
   const router = useRouter();
   const { user, checkAuth } = useAuth();
+  const [packages, setPackages] = React.useState<CreditPackage[]>(DEFAULT_PRICING_PACKAGES);
 
   React.useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  // Optionally sync live credit packages from public endpoint with silent fallback
+  React.useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    fetch(`${getApiBaseUrl()}/api/v1/credits/packages`, {
+      signal: controller.signal,
+      headers: {
+        Accept: "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data) && data.length > 0) {
+          setPackages(data);
+        }
+      })
+      .catch(() => {
+        // Silently keep default pricing packs if API is cold-starting or offline
+      })
+      .finally(() => {
+        clearTimeout(timeoutId);
+      });
+
+    return () => {
+      active = false;
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, []);
 
   // If already authenticated, redirect immediately to create-job
   React.useEffect(() => {
@@ -49,7 +139,7 @@ export default function LandingPage() {
         <Logo size="default" href="/" />
 
         {/* Center Links */}
-        <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-[#94A3B8]">
+        <nav className="hidden sm:flex items-center gap-6 md:gap-8 text-sm font-medium text-[#94A3B8]">
           <a href="#features" className="hover:text-white transition-colors">
             Features
           </a>
@@ -239,7 +329,7 @@ export default function LandingPage() {
       </section>
 
       {/* Feature Highlights Grid */}
-      <section id="features" className="relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 w-full border-t border-[#161A26]">
+      <section id="features" className="scroll-mt-8 relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 w-full border-t border-[#161A26]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="rounded-2xl border border-[#1A1F2E] bg-[#0E111A]/80 p-6">
             <div className="h-10 w-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center mb-4">
@@ -283,6 +373,138 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Pricing Section */}
+      <section id="pricing" className="scroll-mt-8 relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 w-full border-t border-[#161A26]">
+        <div className="text-center space-y-3 mb-10">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-red-400 uppercase">
+            <span className="w-5 h-[1.5px] bg-red-500" />
+            <span>Simple Prepaid Pricing</span>
+          </div>
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+            Pay Per Clip.{" "}
+            <span className="text-red-500 drop-shadow-[0_0_20px_rgba(239,68,68,0.3)]">
+              Zero Subscriptions.
+            </span>
+          </h2>
+          <p className="text-sm sm:text-base text-[#94A3B8] max-w-2xl mx-auto">
+            10 credits = 1 ready-to-post 9:16 reel with AI hooks and burned-in subtitles. Credits never expire.
+          </p>
+        </div>
+
+        {/* Free Welcome Bonus Banner */}
+        <div className="mb-8 rounded-2xl border border-red-500/30 bg-gradient-to-r from-[#14111A] via-[#111420] to-[#0E111A] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg shadow-red-950/20">
+          <div className="flex items-start sm:items-center gap-4">
+            <div className="h-11 w-11 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-base font-bold text-white">Start Free with 30 Welcome Credits</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  Free on Signup
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
+                Generate up to <strong className="text-white">3 viral clips</strong> right away — no credit card required.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={handleGoogleLogin}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 hover:bg-red-500 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-red-950/40 transition-all cursor-pointer shrink-0"
+          >
+            <span>Claim 30 Free Credits</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Credit Packs Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {packages.map((pkg) => {
+            const clipsCount = Math.floor(pkg.credits / 10);
+            const perClipInr = Math.round(pkg.price_inr_paise / 100 / Math.max(clipsCount, 1));
+            const isPopular = pkg.badge === "Popular";
+
+            return (
+              <div
+                key={pkg.id}
+                className={`relative flex flex-col justify-between rounded-2xl border p-6 transition-all duration-200 ${
+                  isPopular
+                    ? "border-red-500/70 bg-gradient-to-b from-[#171A28] to-[#0D1019] shadow-xl shadow-red-950/30 ring-1 ring-red-500/40"
+                    : "border-[#1A1F2E] bg-[#0E111A]/85 hover:border-[#2A334D] hover:bg-[#111522]"
+                }`}
+              >
+                {pkg.badge && (
+                  <div className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-gradient-to-r from-red-600 to-amber-600 text-white shadow-md">
+                    {pkg.badge}
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-base font-bold text-white">{pkg.name}</h3>
+                    <p className="text-xs text-[#94A3B8] mt-0.5">{clipsCount} vertical reels</p>
+                  </div>
+
+                  <div>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-3xl font-black text-white tracking-tight">
+                        {pkg.price_inr_formatted}
+                      </span>
+                      <span className="text-xs text-[#64748B]">one-time</span>
+                    </div>
+                    <p className="text-xs text-emerald-400 font-semibold mt-1">
+                      ₹{perClipInr} / clip
+                    </p>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#1A1F2E] space-y-2.5 text-xs text-[#94A3B8]">
+                    <div className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-red-500 shrink-0" />
+                      <span><strong className="text-white">{pkg.credits.toLocaleString()}</strong> video credits</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-red-500 shrink-0" />
+                      <span>Up to <strong className="text-white">{clipsCount}</strong> viral clips</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-red-500 shrink-0" />
+                      <span>AI POV hooks &amp; dynamic subtitles</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-red-500 shrink-0" />
+                      <span>Credits never expire</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleGoogleLogin}
+                  className={`mt-6 w-full inline-flex items-center justify-center gap-2 rounded-xl py-2.5 px-4 text-xs font-bold transition-all cursor-pointer ${
+                    isPopular
+                      ? "bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white shadow-lg shadow-red-950/40"
+                      : "border border-[#23293D] bg-[#141824] hover:border-red-500/40 hover:bg-[#191E2D] text-white"
+                  }`}
+                >
+                  <Coins className="h-3.5 w-3.5" />
+                  <span>Get {pkg.name}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Bottom Payment Trust Bar */}
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-[#64748B]">
+          <div className="flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            <span>UPI / QR, Cards &amp; NetBanking via Razorpay</span>
+          </div>
+          <span>•</span>
+          <span>Automatic credit refund if a render fails</span>
+        </div>
+      </section>
+
       {/* Simple Footer */}
       <footer className="relative z-10 border-t border-[#161A26] py-8 text-center text-xs text-[#64748B]">
         <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -290,6 +512,7 @@ export default function LandingPage() {
           <p>© 2026 Julius AI Video Engine. All rights reserved.</p>
           <div className="flex items-center gap-6">
             <a href="#features" className="hover:text-white transition-colors">Features</a>
+            <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
             <Link href="/signin" className="hover:text-white transition-colors">Sign In</Link>
           </div>
         </div>
